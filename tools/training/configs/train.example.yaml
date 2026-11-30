@@ -1,0 +1,31 @@
+# Ultralytics 🚀 AGPL-3.0 License - https://ultralytics.com/license
+
+# train/v1 config. Paths are resolved relative to this file.
+# See ../SPEC.md for the full contract.
+
+id: yolov8n_relu__uavqc__baseline
+task: detect
+
+# Custom architecture: YAML must declare both `activation:` and `nc:`.
+# To use pretrained weights, keep model as YAML and set `pretrained:` below.
+model: ../../model-blueprint/models/yolov8n_relu.yaml
+
+data: /data/datasets/uavqc/data.yaml
+
+pretrained: /data/models/yolov8n_relu.pt
+pretrained_source: "official COCO yolov8n; 57 SiLU replaced by ReLU; not retrained"
+
+allow_nc_remap: false
+notes: ""
+
+train:
+  epochs: 300
+  imgsz: 640
+  batch: 16
+  device: 0
+  workers: 8
+  seed: 0
+  deterministic: true
+  amp: true
+  patience: 50
+  project: /data/runs
