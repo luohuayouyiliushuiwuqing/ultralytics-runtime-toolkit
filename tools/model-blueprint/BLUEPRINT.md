@@ -46,7 +46,8 @@ $PY tools/model-blueprint/blueprint.py serve --port 9000 --root /data/models
   「另存为」可指定 `--root` 内的任意路径。原始 YAML 不会被默认改写。
 - 服务默认只监听 `127.0.0.1`，只读写 `--root` 内的 `.yaml/.yml`；远程访问请走 SSH 隧道或 Tailscale，
   不要把端口直接暴露到公网。
-- 列表扫描 `--root` 下全部 `.yaml/.yml`（跳过隐藏目录与 `provenance/`），可用过滤框按路径筛选。
+- 列表只收录含顶层 `backbone:` 或 `head:` 的模型 YAML（跳过数据集/跟踪器等配置、隐藏目录与 `provenance/`），
+  可用过滤框按路径筛选。
 
 ## 编辑后的校验闭环
 
@@ -67,6 +68,17 @@ $PY tools/model-blueprint/blueprint.py check tools/model-blueprint/out/xxx.edite
 
 也可以跳过 1–2 步，用在线编辑器：`blueprint.py serve` → 浏览器里改 → 「保存」得到 `.edited.yaml`，
 再从第 3 步继续。
+
+## 代码结构
+
+- `blueprint.py`：CLI 入口（`render` / `check` / `serve`）。
+- `bplib/model.py`：构建模型、前向取形状、展开子模块、`check`。
+- `bplib/yaml_format.py`：保留头部/注释/尾部原文所需的 YAML 文本解析。
+- `bplib/page.py`：把模板与静态资源拼成单文件 HTML。
+- `bplib/server.py`：模型列表、编辑器页面与重算/展开/保存 API。
+- `static/blueprint.css`、`static/js/{core,draw,editor,app}.js`：前端资源，按序内联；
+  离线导出的 HTML 仍是单文件。
+- `blueprint_template.html`：只保留页面骨架与 `__BP_CSS__` / `__BP_JS__` / `__MODEL_JSON__` 占位符。
 
 ## 注意
 
