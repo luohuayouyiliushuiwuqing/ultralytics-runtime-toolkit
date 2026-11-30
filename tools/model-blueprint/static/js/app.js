@@ -24,6 +24,58 @@ window.addEventListener('pointermove', (e) => {
 });
 window.addEventListener('pointerup', () => { drag = null; $('#canvas').classList.remove('drag'); });
 svg.addEventListener('click', (e) => { if (e.target === svg) select(-1); });
+
+let nodeDrag = null;
+function svgPoint(e) {
+  const m = svg.getScreenCTM();
+  if (!m) return { x: 0, y: 0 };
+  const q = new DOMPoint(e.clientX, e.clientY).matrixTransform(m.inverse());
+  return { x: (q.x - view.x) / view.k, y: (q.y - view.y) / view.k };
+}
+let lastTap = { i: -1, t: 0 };
+function startNodeDrag(e, i) {
+  if (e.button !== 0) return;
+  e.stopPropagation();
+  if (i === nodes.length - 1) return;
+  const now = performance.now();
+  if (lastTap.i === i && now - lastTap.t < 350) {
+    lastTap = { i: -1, t: 0 };
+    resetNodePos(i);
+    return;
+  }
+  lastTap = { i, t: now };
+  const p = lastLayout.pos[i];
+  if (!p) return;
+  nodeDrag = { i, start: svgPoint(e), origin: { x: p.x, y: p.y }, moved: false };
+}
+function resetNodePos(i) {
+  if (!nodes[i] || !nodes[i].pos) return;
+  push();
+  delete nodes[i].pos;
+  draw();
+  status('已复位节点 #' + i);
+}
+window.addEventListener('pointermove', (e) => {
+  if (!nodeDrag) return;
+  const pt = svgPoint(e);
+  const dx = pt.x - nodeDrag.start.x, dy = pt.y - nodeDrag.start.y;
+  if (!nodeDrag.moved && Math.hypot(dx, dy) < 3) return;
+  if (!nodeDrag.moved) {
+    nodeDrag.moved = true;
+    push();
+    $('#canvas').classList.add('drag');
+  }
+  nodes[nodeDrag.i].pos = { x: Math.round(nodeDrag.origin.x + dx), y: Math.round(nodeDrag.origin.y + dy) };
+  draw();
+});
+window.addEventListener('pointerup', () => {
+  if (nodeDrag && nodeDrag.moved) {
+    status('已移动节点 #' + nodeDrag.i + '（双击复位）');
+    lastTap = { i: -1, t: 0 };
+  }
+  nodeDrag = null;
+  $('#canvas').classList.remove('drag');
+});
 function fit(overview) {
   const p = layout();
   const w = Math.max(...p.map((q) => q.x)) + W + 80, h = Math.max(...p.map((q) => q.y)) + H + 40;

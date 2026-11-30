@@ -34,6 +34,13 @@ function colorOf(mod) {
   return '#64748b';
 }
 const inputs = (n, i) => n.from.map((f) => (f < 0 ? i + f : f));
+function pinPositions(pos) {
+  const last = nodes.length - 1;
+  nodes.forEach((n, i) => {
+    if (i !== last && n.pos && pos[i]) pos[i] = { x: n.pos.x, y: n.pos.y };
+  });
+  return pos;
+}
 
 function depthMap() {
   const depth = new Array(nodes.length).fill(0);
@@ -44,7 +51,8 @@ function depthMap() {
 }
 function chainLayout() {
   const depth = depthMap();
-  return { pos: nodes.map((n, i) => ({ x: 40 + depth[i] * XGAP, y: 26 + i * YGAP })), lanes: null };
+  const pos = nodes.map((n, i) => ({ x: 40 + depth[i] * XGAP, y: 26 + i * YGAP }));
+  return { pos: pinPositions(pos), lanes: null };
 }
 function laneMap() {
   const last = nodes.length - 1;
@@ -70,6 +78,7 @@ function lanesLayout() {
     pos[i] = { x: 40 + depth[i] * XGAP, y: 40 + laneOf[i] * LANE_GAP + k * (H + 14) };
   });
   pos[last] = { x: 40 + (Math.max(...depth) + 1) * XGAP, y: 40 + Math.floor((count - 1) / 2) * LANE_GAP };
+  pinPositions(pos);
   const labels = anchors.map((a, k) => {
     const m = (nodes[a]?.comment || '').match(/\((P\d\/\d+)/i);
     return m ? m[1] : 'out-' + (k + 1);
@@ -119,6 +128,7 @@ function archLayout() {
     col.forEach((i, k) => { pos[i] = { x, y: ARCH_TOP + (k + c) * ARCH_VGAP }; });
   });
   const detectX = (cols.length ? pos[cols[cols.length - 1][0]].x : bbX) + ARCH_GAP;
+  pinPositions(pos);
   const anchorY = (a) => (a !== last && pos[a] ? pos[a].y : ARCH_TOP);
   const midAnchor = anchors[Math.floor((anchors.length - 1) / 2)];
   pos[last] = { x: detectX, y: anchorY(midAnchor) };
@@ -129,10 +139,8 @@ function archLayout() {
     const q = pos[i];
     return q && q.x + W > pos[a].x + W && q.x < pos[b].x && y >= q.y - 1 && y <= q.y + H + 1;
   });
-  // 相邻列：竖线在列隙内按序错开，避免多条线共线重叠
-  // 隔列跳跃：先试源行水平，再试目标行水平，最后走底部通道
-  const edgeD = {}, routesX = {};
-  const gaps = {};
+  // 相邻列用三次曲线直连；隔列跳跃先试源行水平，再试目标行水平，最后走底部通道
+  const edgeD = {};
   let corridor = 0, extraBottom = 0;
   nodes.forEach((n, i) => {
     if (i === last) return;
@@ -140,31 +148,18 @@ function archLayout() {
       if (f < 0 || f >= i || f === last) return;
       const A = pos[f], B = pos[i];
       if (!A || !B || Math.abs(A.x - B.x) < 1) return;
-      const dc = colOf(B.x) - colOf(A.x);
-      if (dc === 1) {
-        const key = colOf(A.x) + '>' + colOf(B.x);
-        (gaps[key] = gaps[key] || []).push([f, i]);
-        return;
-      }
-      if (dc < 2) return;
+      if (colOf(B.x) - colOf(A.x) < 2) return;
       const y1 = A.y + H / 2 + 6, y2 = B.y + H / 2, x1 = A.x + W, x2 = B.x;
-      let d;
-      if (!blockedAt(f, i, y1)) d = `M ${x1} ${y1} L ${x2 - 40} ${y1} L ${x2 - 40} ${y2} L ${x2} ${y2}`;
-      else if (!blockedAt(f, i, y2)) d = `M ${x1} ${y1} L ${x1 + 40} ${y1} L ${x1 + 40} ${y2} L ${x2} ${y2}`;
+      let pts;
+      if (!blockedAt(f, i, y1)) pts = [[x1, y1], [x2 - 40, y1], [x2 - 40, y2], [x2, y2]];
+      else if (!blockedAt(f, i, y2)) pts = [[x1, y1], [x1 + 40, y1], [x1 + 40, y2], [x2, y2]];
       else {
         const yc = Math.max(...pos.filter(Boolean).map((q) => q.y)) + H + 14 + corridor * 12;
         corridor += 1;
         extraBottom = Math.max(extraBottom, corridor * 12 + 6);
-        d = `M ${x1} ${y1} L ${x1 + 40} ${y1} L ${x1 + 40} ${yc} L ${x2 - 40} ${yc} L ${x2 - 40} ${y2} L ${x2} ${y2}`;
+        pts = [[x1, y1], [x1 + 40, y1], [x1 + 40, yc], [x2 - 40, yc], [x2 - 40, y2], [x2, y2]];
       }
-      edgeD[f + '-' + i] = d;
-    });
-  });
-  Object.values(gaps).forEach((list) => {
-    list.sort((e1, e2) => pos[e1[0]].y - pos[e2[0]].y || e1[0] - e2[0]);
-    const lo = pos[list[0][0]].x + W + 26, hi = pos[list[0][1]].x - 26;
-    list.forEach(([a, b], k) => {
-      routesX[a + '-' + b] = list.length > 1 ? lo + ((hi - lo) * k) / (list.length - 1) : (lo + hi) / 2;
+      edgeD[f + '-' + i] = pts;
     });
   });
   const groups = [];
@@ -182,7 +177,7 @@ function archLayout() {
     const y1 = Math.max(...headPts.map((q) => q.y)) + H + 18 + extraBottom;
     groups.push({ label: 'Head', x: x0, y: y0, w: x1 - x0, h: y1 - y0 });
   }
-  return { pos, arch: { last, anchors, labels, detectX, groups, backbone, fpn: fpnSorted, pan: panSorted, edgeD, routesX } };
+  return { pos, arch: { last, anchors, labels, detectX, groups, backbone, fpn: fpnSorted, pan: panSorted, edgeD } };
 }
 function layout() {
   lastLayout = mode === 'chain' ? chainLayout() : mode === 'lanes' ? lanesLayout() : archLayout();

@@ -34,6 +34,20 @@ function argsBrief(n) {
   }
   return a.map(String).join(',');
 }
+function roundedPath(points, radius = 22) {
+  const [x0, y0] = points[0];
+  let d = `M ${x0} ${y0}`;
+  for (let i = 1; i < points.length - 1; i++) {
+    const [px, py] = points[i - 1], [cx, cy] = points[i], [nx, ny] = points[i + 1];
+    const inLen = Math.hypot(cx - px, cy - py), outLen = Math.hypot(nx - cx, ny - cy);
+    if (!inLen || !outLen) continue;
+    const r = Math.min(radius, inLen / 2, outLen / 2);
+    d += ` L ${cx - ((cx - px) / inLen) * r} ${cy - ((cy - py) / inLen) * r}`;
+    d += ` Q ${cx} ${cy} ${cx + ((nx - cx) / outLen) * r} ${cy + ((ny - cy) / outLen) * r}`;
+  }
+  const [xn, yn] = points[points.length - 1];
+  return `${d} L ${xn} ${yn}`;
+}
 function archEdgePath(a, b, p) {
   const A = lastLayout.arch, PA = p[a], PB = p[b];
   if (b === A.last) {
@@ -45,10 +59,10 @@ function archEdgePath(a, b, p) {
     });
     if (!blocked) return `M ${x1} ${y} L ${dx} ${y}`;
     const ch = ARCH_TOP - 20, xx = dx - 16;
-    return `M ${x1} ${y} L ${x1 + 12} ${y} L ${x1 + 12} ${ch} L ${xx} ${ch} L ${xx} ${y} L ${dx} ${y}`;
+    return roundedPath([[x1, y], [x1 + 12, y], [x1 + 12, ch], [xx, ch], [xx, y], [dx, y]]);
   }
   const special = A.edgeD[a + '-' + b];
-  if (special) return special;
+  if (special) return roundedPath(special);
   if (Math.abs(PA.x - PB.x) < 1) {
     const down = PB.y >= PA.y;
     const x = PA.x + W / 2;
@@ -57,11 +71,16 @@ function archEdgePath(a, b, p) {
     return `M ${x} ${y1} L ${x} ${y2}`;
   }
   const feedsDetect = inputs(nodes[A.last], A.last).indexOf(a) >= 0;
-  const y1 = PA.y + H / 2 + (feedsDetect ? -7 : 0), y2 = PB.y + H / 2;
+  if (feedsDetect) {
+    // 该节点同时连 Detect：从上下边出线，避免与同一侧的检测线相切
+    const sx = PA.x + W * 0.72, ex = PB.x, ey = PB.y + H / 2;
+    const sy = PB.y > PA.y ? PA.y + H : PA.y;
+    return `M ${sx} ${sy} C ${sx + 40} ${sy}, ${ex - 70} ${ey}, ${ex} ${ey}`;
+  }
+  const y1 = PA.y + H / 2, y2 = PB.y + H / 2;
   if (Math.abs(y1 - y2) < 1) return `M ${PA.x + W} ${y1} L ${PB.x} ${y2}`;
-  const x1 = PA.x + W, x2 = PB.x;
-  const xv = A.routesX[a + '-' + b] == null ? (x1 + x2) / 2 : A.routesX[a + '-' + b];
-  return `M ${x1} ${y1} L ${xv} ${y1} L ${xv} ${y2} L ${x2} ${y2}`;
+  const x1 = PA.x + W, x2 = PB.x, dx = (x2 - x1) / 2;
+  return `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
 }
 function drawArchGroups(g) {
   const A = lastLayout.arch, p = lastLayout.pos;
@@ -95,9 +114,12 @@ function archLabelPos(a, b, p) {
     return { x: (x1 + 12 + dx - 16) / 2, y: ARCH_TOP - 24, anchor: 'middle' };
   }
   if (Math.abs(PA.x - PB.x) < 1) return { x: PA.x + W / 2 + 8, y: (PA.y + PB.y + H) / 2, anchor: 'start' };
-  const feedsDetect = inputs(nodes[A.last], A.last).indexOf(a) >= 0;
-  const y1 = PA.y + H / 2 + (feedsDetect ? -7 : 0);
-  return { x: (PA.x + W + PB.x) / 2, y: y1 - 6, anchor: 'middle' };
+  if (inputs(nodes[A.last], A.last).indexOf(a) >= 0) {
+    const sx = PA.x + W * 0.72, sy = PB.y > PA.y ? PA.y + H : PA.y;
+    const ex = PB.x, ey = PB.y + H / 2;
+    return { x: (sx + 3 * (sx + 40) + 3 * (ex - 70) + ex) / 8, y: (sy + 3 * sy + 3 * ey + ey) / 8 - 6, anchor: 'middle' };
+  }
+  return { x: (PA.x + W + PB.x) / 2, y: (PA.y + PB.y + H) / 2 - 6, anchor: 'middle' };
 }
 function drawArchLabels(g, p) {
   const A = lastLayout.arch;
@@ -128,7 +150,7 @@ function drawArchDetects(g, p) {
 function drawNode(g, i, p, arch) {
   const n = nodes[i];
   const col = colorOf(n.module);
-  const node = el('g', { transform: `translate(${p[i].x},${p[i].y})`, style: 'cursor:pointer' }, g);
+  const node = el('g', { transform: `translate(${p[i].x},${p[i].y})`, style: 'cursor:grab' }, g);
   const edited = isEdited(n, i);
   el('rect', {
     width: W, height: H, rx: 7, fill: col, 'fill-opacity': i === sel ? 0.3 : 0.16,
@@ -152,6 +174,8 @@ function drawNode(g, i, p, arch) {
     el('text', { x: W + 7, y: 25, 'font-size': 10, fill: 'var(--bp-mut)' }, node).textContent = stale && edited ? '?' : fmtShape(n.shape);
   }
   node.addEventListener('click', (ev) => { ev.stopPropagation(); select(i); });
+  node.addEventListener('pointerdown', (ev) => startNodeDrag(ev, i));
+  node.addEventListener('dblclick', (ev) => { ev.stopPropagation(); resetNodePos(i); });
   node.addEventListener('mouseenter', () => { if (i !== sel) node.setAttribute('opacity', 0.82); });
   node.addEventListener('mouseleave', () => node.removeAttribute('opacity'));
 }
