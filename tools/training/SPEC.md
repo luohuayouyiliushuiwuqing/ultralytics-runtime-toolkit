@@ -232,3 +232,6 @@ $PY tools/training/train.py backfill /data/runs/<id> --pretrained-source "..."
 本规范只保证**单次训练**可追溯、可复核。消融、超参搜索、跨模型对比等实验管理需要额外约定：
 一次只改一个变量、基线 id、可比性判据、汇总表格式。这些不属于 `train/v1`，不要写进本工具的 manifest，
 也不要用本工具的 `report` 代替实验结论。
+
+训练后的多模型批量验证使用独立的 `val/v1`，入口为 `tools/val/val.py`，
+见 [`../val/VAL.md`](../val/VAL.md)。

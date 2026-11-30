@@ -3,12 +3,13 @@
 """Train an Ultralytics model and record reproducible provenance (schema train/v1).
 
 Subcommands:
-  run CONFIG.yaml [--dry-run]   validate inputs, train, write <run>/provenance/manifest.json
+  run CONFIG.yaml [--dry-run]   validate inputs, train, write provenance
   verify RUN_DIR                re-check saved weights and the frozen data copy
-  report ROOT [ROOT ...]        markdown table of recorded runs
+  report ROOT [ROOT ...]        markdown table of recorded training runs
   backfill RUN_DIR              build provenance for an existing run directory
 
-This tool records single training runs only. It does not manage experiments or ablations.
+Multi-model validation lives in tools/val/val.py. This tool records single training runs only;
+it does not manage experiments or ablations.
 """
 
 import argparse
