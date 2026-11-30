@@ -128,6 +128,7 @@ def collect(model_yaml, imgsz):
     entries = [(s, e) for s in ("backbone", "head") for e in (cfg.get(s) or [])]
 
     with _silent():
+        reset_default_act()
         model = YOLO(str(model_yaml)).model
     layers, params_total = inspect_model(model, imgsz)
 
@@ -189,12 +190,22 @@ def _safe_yaml_name(name):
     return safe
 
 
+def reset_default_act():
+    """Ultralytics mutates Conv.default_act globally; restore SiLU so YAMLs without `activation:` stay faithful."""
+    import torch
+
+    from ultralytics.nn.modules import Conv
+
+    Conv.default_act = torch.nn.SiLU()
+
+
 def model_from_text(text, name):
     from ultralytics import YOLO
 
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / _safe_yaml_name(name)
         path.write_text(text, encoding="utf-8")
+        reset_default_act()
         with _silent():
             return YOLO(str(path)).model
 
@@ -553,6 +564,7 @@ def cmd_check(args):
 
     path = Path(args.model).resolve()
     with _silent():
+        reset_default_act()
         model = YOLO(str(path)).model
     model.eval()
     with torch.no_grad():

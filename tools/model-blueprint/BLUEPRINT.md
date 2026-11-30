@@ -6,13 +6,14 @@
 
 ```bash
 PY=/code/ultralytics/.venv/bin/python
-$PY tools/model-blueprint/blueprint.py render tools/model-blueprint/models/yolov8n_relu.yaml -o tools/model-blueprint/out/yolov8n_relu.blueprint.html
+$PY tools/model-blueprint/blueprint.py render ultralytics/ultralytics/cfg/models/11/yolo11.yaml -o tools/model-blueprint/out/yolo11.blueprint.html
 $PY tools/model-blueprint/blueprint.py render /code/yolo26_relu/yolo26x_relu.yaml --imgsz 640   # 默认输出到当前目录
 ```
 
 打开生成的 HTML（单文件，无 CDN、无服务端）：
 
-- **点击节点**：右侧显示/编辑 `from`、`repeat`、`module`、`args`、行尾注释。
+- **点击节点**：右侧显示/编辑 `from`、`repeat`、`module`、`args`、行尾注释；
+  `from` 下方同步显示解析后的绝对层号（如 `-1` → `14`）。
 - **下方插入**：在选中层后插入一层（默认 `Conv [64,3,1]`，自动把后续引用 +1）。
 - **删除**：被别的层引用时拒绝；输出头（最后一层）不可删/不可在其后插入。
 - **激活**：顶栏下拉切换 `nn.ReLU()` / `nn.SiLU()` 等，导出时改的是 YAML 顶部的 `activation:`。
@@ -35,7 +36,8 @@ $PY tools/model-blueprint/blueprint.py serve --port 9000 --root /data/models
   自动回填每层输出形状与参数量（约 1–2 秒，带「重算中」提示，连续编辑只采用最后一次结果）。
 - 顶栏「视图」可切换 **架构**（默认）/ **分层** / **链式**：
   - 架构：Backbone 单列在左，FPN/PAN 双列在右，Detect 按 P3/P4/P5 与对应特征层对齐；
-    边上标注 `H×W×C`，块内显示关键参数（k/s/p、shortcut、n）与 P1–P5 阶段。
+    右列整体下移一行，P3 检测线从上方直通，列间有虚线分隔，块右侧窄栏显示层号与 P1–P5 阶段；
+    连线横平竖直（正交走线），同列隙多条线错开，边上标注 `H×W×C`，块内显示关键参数（k/s/p、shortcut、n）。
   - 分层：按最后一个头的输入拆成多条横向泳道，跨泳道依赖画虚线。
   - 链式：原来的按层序号排布。
 - 选中节点后，右侧「内部结构」可展开 C2f / SPPF / Detect 等复合模块的子模块层级
@@ -49,7 +51,7 @@ $PY tools/model-blueprint/blueprint.py serve --port 9000 --root /data/models
 ## 编辑后的校验闭环
 
 ```bash
-$PY tools/model-blueprint/blueprint.py check tools/model-blueprint/out/yolov8n_relu.edited.yaml
+$PY tools/model-blueprint/blueprint.py check tools/model-blueprint/out/yolo11.edited.yaml
 # 输出 layers / params / activation_counts / nc，构建失败会直接报错
 ```
 
@@ -58,7 +60,7 @@ $PY tools/model-blueprint/blueprint.py check tools/model-blueprint/out/yolov8n_r
 ## 完整流程
 
 ```bash
-$PY tools/model-blueprint/blueprint.py render tools/model-blueprint/models/xxx.yaml -o tools/model-blueprint/out/xxx.html   # 1) 生成蓝图
+$PY tools/model-blueprint/blueprint.py render <model.yaml> -o tools/model-blueprint/out/xxx.html   # 1) 生成蓝图
 # 2) 浏览器里点节点改结构 → 导出 xxx.edited.yaml
 $PY tools/model-blueprint/blueprint.py check tools/model-blueprint/out/xxx.edited.yaml     # 3) 校验
 ```

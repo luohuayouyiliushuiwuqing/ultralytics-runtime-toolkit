@@ -34,6 +34,7 @@
   #empty { color: var(--bp-mut); padding: 16px 10px; }
   .row { margin-bottom: 8px; }
   .row label { display: block; font-size: 11px; color: var(--bp-mut); margin-bottom: 2px; }
+  .hint { margin-top: 3px; font-size: 11px; color: var(--bp-mut); }
   .row input, .row select, .row textarea { width: 100%; font: inherit; font-size: 12px; color: var(--bp-fg); background: var(--bp-bg); border: 1px solid var(--bp-bd); border-radius: 5px; padding: 4px 6px; }
   .row input:focus, .row select:focus { outline: 1px solid var(--bp-acc); border-color: var(--bp-acc); }
   .two { display: flex; gap: 8px; } .two > * { flex: 1; }
@@ -104,7 +105,7 @@ const MODS = DATA.modules;
 const $ = (s) => document.querySelector(s);
 const NS = 'http://www.w3.org/2000/svg';
 const W = 154, H = 40, XGAP = 186, YGAP = 50, LANE_GAP = 132;
-const ARCH_GAP = 214, ARCH_VGAP = 86, ARCH_TOP = 60;
+const ARCH_GAP = 256, ARCH_VGAP = 88, ARCH_TOP = 72;
 
 const ONLINE = !!DATA.online;
 let nodes = DATA.nodes.map((n) => ({ ...n, from: n.from.slice(), args: n.args.slice() }));
@@ -213,31 +214,76 @@ function archLayout() {
   const pos = new Array(nodes.length);
   backbone.forEach((i, k) => { pos[i] = { x: bbX, y: ARCH_TOP + k * ARCH_VGAP }; });
   const cols = [fpnSorted, panSorted].filter((c) => c.length);
+  // 右列整体下移一行：P3 检测线从 FPN 顶行直接进 Detect，不再穿 PAN 首层
   cols.forEach((col, c) => {
     const x = bbX + (backbone.length ? 1 : 0) * ARCH_GAP + c * ARCH_GAP;
-    col.forEach((i, k) => { pos[i] = { x, y: ARCH_TOP + k * ARCH_VGAP }; });
+    col.forEach((i, k) => { pos[i] = { x, y: ARCH_TOP + (k + c) * ARCH_VGAP }; });
   });
   const detectX = (cols.length ? pos[cols[cols.length - 1][0]].x : bbX) + ARCH_GAP;
   const anchorY = (a) => (a !== last && pos[a] ? pos[a].y : ARCH_TOP);
   const midAnchor = anchors[Math.floor((anchors.length - 1) / 2)];
   pos[last] = { x: detectX, y: anchorY(midAnchor) };
   const labels = anchors.map((a, k) => stageOf(nodes[a]) || 'out-' + (k + 1));
+  const colOf = (x) => Math.round((x - bbX) / ARCH_GAP);
+  const blockedAt = (a, b, y) => nodes.some((n, i) => {
+    if (i === a || i === b || i === last) return false;
+    const q = pos[i];
+    return q && q.x + W > pos[a].x + W && q.x < pos[b].x && y >= q.y - 1 && y <= q.y + H + 1;
+  });
+  // 相邻列：竖线在列隙内按序错开，避免多条线共线重叠
+  // 隔列跳跃：先试源行水平，再试目标行水平，最后走底部通道
+  const edgeD = {}, routesX = {};
+  const gaps = {};
+  let corridor = 0, extraBottom = 0;
+  nodes.forEach((n, i) => {
+    if (i === last) return;
+    inputs(n, i).forEach((f) => {
+      if (f < 0 || f >= i || f === last) return;
+      const A = pos[f], B = pos[i];
+      if (!A || !B || Math.abs(A.x - B.x) < 1) return;
+      const dc = colOf(B.x) - colOf(A.x);
+      if (dc === 1) {
+        const key = colOf(A.x) + '>' + colOf(B.x);
+        (gaps[key] = gaps[key] || []).push([f, i]);
+        return;
+      }
+      if (dc < 2) return;
+      const y1 = A.y + H / 2 + 6, y2 = B.y + H / 2, x1 = A.x + W, x2 = B.x;
+      let d;
+      if (!blockedAt(f, i, y1)) d = `M ${x1} ${y1} L ${x2 - 40} ${y1} L ${x2 - 40} ${y2} L ${x2} ${y2}`;
+      else if (!blockedAt(f, i, y2)) d = `M ${x1} ${y1} L ${x1 + 40} ${y1} L ${x1 + 40} ${y2} L ${x2} ${y2}`;
+      else {
+        const yc = Math.max(...pos.filter(Boolean).map((q) => q.y)) + H + 14 + corridor * 12;
+        corridor += 1;
+        extraBottom = Math.max(extraBottom, corridor * 12 + 6);
+        d = `M ${x1} ${y1} L ${x1 + 40} ${y1} L ${x1 + 40} ${yc} L ${x2 - 40} ${yc} L ${x2 - 40} ${y2} L ${x2} ${y2}`;
+      }
+      edgeD[f + '-' + i] = d;
+    });
+  });
+  Object.values(gaps).forEach((list) => {
+    list.sort((e1, e2) => pos[e1[0]].y - pos[e2[0]].y || e1[0] - e2[0]);
+    const lo = pos[list[0][0]].x + W + 26, hi = pos[list[0][1]].x - 26;
+    list.forEach(([a, b], k) => {
+      routesX[a + '-' + b] = list.length > 1 ? lo + ((hi - lo) * k) / (list.length - 1) : (lo + hi) / 2;
+    });
+  });
   const groups = [];
   if (backbone.length) {
     const pts = backbone.map((i) => pos[i]);
-    const y0 = Math.min(...pts.map((q) => q.y)) - 34;
+    const y0 = Math.min(...pts.map((q) => q.y)) - 46;
     const y1 = Math.max(...pts.map((q) => q.y)) + H + 18;
     groups.push({ label: 'Backbone', x: bbX - 16, y: y0, w: W + 32, h: y1 - y0 });
   }
   const headPts = headAll.map((i) => pos[i]).concat(anchors.filter((a) => a !== last).map((a) => ({ x: detectX, y: anchorY(a) })));
   if (headPts.length) {
     const x0 = Math.min(...headPts.map((q) => q.x)) - 16;
-    const y0 = Math.min(...headPts.map((q) => q.y)) - 34;
+    const y0 = Math.min(...headPts.map((q) => q.y)) - 46;
     const x1 = Math.max(...headPts.map((q) => q.x)) + W + 16;
-    const y1 = Math.max(...headPts.map((q) => q.y)) + H + 18;
+    const y1 = Math.max(...headPts.map((q) => q.y)) + H + 18 + extraBottom;
     groups.push({ label: 'Head', x: x0, y: y0, w: x1 - x0, h: y1 - y0 });
   }
-  return { pos, arch: { last, anchors, labels, detectX, groups, backbone, fpn: fpnSorted, pan: panSorted } };
+  return { pos, arch: { last, anchors, labels, detectX, groups, backbone, fpn: fpnSorted, pan: panSorted, edgeD, routesX } };
 }
 function layout() {
   lastLayout = mode === 'chain' ? chainLayout() : mode === 'lanes' ? lanesLayout() : archLayout();
@@ -278,49 +324,89 @@ function argsBrief(n) {
   if (m === 'C2f' || m === 'C3' || m === 'C3k2' || m === 'C2' || m === 'Bottleneck') {
     return `n=${n.repeat}, shortcut=${a[1] === false ? 'False' : 'True'}`;
   }
-  if (m === 'Detect' || m === 'Segment' || m === 'Pose' || m === 'OBB') return `nc=${a[0] == null ? '?' : a[0]}`;
+  if (m === 'Detect' || m === 'Segment' || m === 'Pose' || m === 'OBB') {
+    const v = ncVal == null ? a[0] : ncVal;
+    return `nc=${v == null ? '?' : v}`;
+  }
   return a.map(String).join(',');
 }
 function archEdgePath(a, b, p) {
-  const A = p[a], B = p[b];
-  if (b === lastLayout.arch.last) {
-    const y = A.y + H / 2, x1 = A.x + W, x2 = lastLayout.arch.detectX;
-    return `M ${x1} ${y} C ${x1 + 30} ${y}, ${x2 - 30} ${y}, ${x2} ${y}`;
+  const A = lastLayout.arch, PA = p[a], PB = p[b];
+  if (b === A.last) {
+    const y = PA.y + H / 2, x1 = PA.x + W, dx = A.detectX;
+    const blocked = nodes.some((n, i) => {
+      if (i === a || i === A.last) return false;
+      const q = p[i];
+      return q && q.x >= x1 && q.x + W <= dx + 1 && Math.abs(q.y - PA.y) < H;
+    });
+    if (!blocked) return `M ${x1} ${y} L ${dx} ${y}`;
+    const ch = ARCH_TOP - 20, xx = dx - 16;
+    return `M ${x1} ${y} L ${x1 + 12} ${y} L ${x1 + 12} ${ch} L ${xx} ${ch} L ${xx} ${y} L ${dx} ${y}`;
   }
-  if (Math.abs(A.x - B.x) < 1) {
-    const down = B.y >= A.y;
-    const x1 = A.x + W / 2, y1 = down ? A.y + H : A.y;
-    const y2 = down ? B.y : B.y + H;
-    const my = (y1 + y2) / 2;
-    return `M ${x1} ${y1} C ${x1} ${my}, ${x1} ${my}, ${x1} ${y2}`;
+  const special = A.edgeD[a + '-' + b];
+  if (special) return special;
+  if (Math.abs(PA.x - PB.x) < 1) {
+    const down = PB.y >= PA.y;
+    const x = PA.x + W / 2;
+    const y1 = down ? PA.y + H : PA.y;
+    const y2 = down ? PB.y : PB.y + H;
+    return `M ${x} ${y1} L ${x} ${y2}`;
   }
-  const x1 = A.x + W, y1 = A.y + H / 2, x2 = B.x, y2 = B.y + H / 2;
-  const mx = (x1 + x2) / 2;
-  return `M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`;
+  const feedsDetect = inputs(nodes[A.last], A.last).indexOf(a) >= 0;
+  const y1 = PA.y + H / 2 + (feedsDetect ? -7 : 0), y2 = PB.y + H / 2;
+  if (Math.abs(y1 - y2) < 1) return `M ${PA.x + W} ${y1} L ${PB.x} ${y2}`;
+  const x1 = PA.x + W, x2 = PB.x;
+  const xv = A.routesX[a + '-' + b] == null ? (x1 + x2) / 2 : A.routesX[a + '-' + b];
+  return `M ${x1} ${y1} L ${xv} ${y1} L ${xv} ${y2} L ${x2} ${y2}`;
 }
 function drawArchGroups(g) {
-  lastLayout.arch.groups.forEach((grp) => {
+  const A = lastLayout.arch, p = lastLayout.pos;
+  A.groups.forEach((grp) => {
     el('rect', { class: 'arch-group', x: grp.x, y: grp.y, width: grp.w, height: grp.h, rx: 12, fill: 'var(--bp-card)', 'fill-opacity': 0.3, stroke: 'var(--bp-bd)', 'stroke-dasharray': '6 5' }, g);
     el('text', { x: grp.x + 12, y: grp.y + 17, 'font-size': 12, 'font-weight': 600, fill: 'var(--bp-fg)' }, g).textContent = grp.label;
   });
+  const head = A.groups.find((grp) => grp.label === 'Head');
+  if (!head) return;
+  const colXs = [...new Set(A.fpn.concat(A.pan).map((i) => p[i].x))].sort((x, y) => x - y);
+  colXs.slice(1).concat(A.detectX).forEach((x) => {
+    el('line', { x1: x - 16, y1: head.y + 6, x2: x - 16, y2: head.y + head.h - 8, stroke: 'var(--bp-bd)', 'stroke-dasharray': '3 5', opacity: 0.9 }, g);
+  });
 }
 function drawArchEdge(g, a, b, p, hot) {
-  const A = lastLayout.arch;
-  const attrs = {
+  el('path', {
     d: archEdgePath(a, b, p), fill: 'none', stroke: hot ? 'var(--bp-acc)' : 'var(--bp-bd)',
     'stroke-width': hot ? 2.2 : 1.3, 'marker-end': 'url(#arrow)', opacity: hot ? 1 : 0.75,
-  };
-  el('path', attrs, g);
-  if (b !== A.last && b !== a + 1) return;
-  const label = fmtShapeHWC(nodes[a].shape);
-  if (!label) return;
-  const midY = (p[a].y + p[b].y + H) / 2;
-  let lx;
-  if (b === A.last) lx = (p[a].x + W + A.detectX) / 2;
-  else if (Math.abs(p[a].x - p[b].x) < 1) lx = p[a].x + W / 2;
-  else lx = (p[a].x + W + p[b].x) / 2;
-  const ly = b === A.last ? p[a].y + H / 2 - 5 : midY;
-  el('text', { x: lx, y: ly, 'font-size': 9, fill: 'var(--bp-mut)', 'text-anchor': 'middle', 'paint-order': 'stroke', stroke: 'var(--bp-bg)', 'stroke-width': 3, 'stroke-linejoin': 'round' }, g).textContent = label;
+  }, g);
+}
+function archLabelPos(a, b, p) {
+  const A = lastLayout.arch, PA = p[a], PB = p[b];
+  if (b === A.last) {
+    const y = PA.y + H / 2, x1 = PA.x + W, dx = A.detectX;
+    const blocked = nodes.some((n, i) => {
+      if (i === a || i === A.last) return false;
+      const q = p[i];
+      return q && q.x >= x1 && q.x + W <= dx + 1 && Math.abs(q.y - PA.y) < H;
+    });
+    if (!blocked) return { x: (x1 + dx) / 2, y: y - 6, anchor: 'middle' };
+    return { x: (x1 + 12 + dx - 16) / 2, y: ARCH_TOP - 24, anchor: 'middle' };
+  }
+  if (Math.abs(PA.x - PB.x) < 1) return { x: PA.x + W / 2 + 8, y: (PA.y + PB.y + H) / 2, anchor: 'start' };
+  const feedsDetect = inputs(nodes[A.last], A.last).indexOf(a) >= 0;
+  const y1 = PA.y + H / 2 + (feedsDetect ? -7 : 0);
+  return { x: (PA.x + W + PB.x) / 2, y: y1 - 6, anchor: 'middle' };
+}
+function drawArchLabels(g, p) {
+  const A = lastLayout.arch;
+  for (const [a, b] of edges()) {
+    if (b !== A.last && b !== a + 1) continue;
+    const label = fmtShapeHWC(nodes[a].shape);
+    if (!label) continue;
+    const pos = archLabelPos(a, b, p);
+    el('text', {
+      x: pos.x, y: pos.y, 'font-size': 9, fill: 'var(--bp-mut)', 'text-anchor': pos.anchor,
+      'paint-order': 'stroke', stroke: 'var(--bp-bg)', 'stroke-width': 3, 'stroke-linejoin': 'round',
+    }, g).textContent = label;
+  }
 }
 function drawArchDetects(g, p) {
   const A = lastLayout.arch;
@@ -330,8 +416,8 @@ function drawArchDetects(g, p) {
     const hot = sel === A.last;
     el('rect', { width: W, height: H, rx: 7, fill: '#eab308', 'fill-opacity': hot ? 0.3 : 0.16, stroke: hot ? 'var(--bp-acc)' : '#eab308', 'stroke-width': hot ? 2.4 : 1.3 }, box);
     el('text', { x: 8, y: 17, 'font-size': 12, fill: 'var(--bp-fg)' }, box).textContent = 'Detect';
-    const nc = nodes[A.last].args[0];
-    el('text', { x: 8, y: 32, 'font-size': 10.5, fill: 'var(--bp-mut)' }, box).textContent = `${A.labels[k]} · nc=${nc === undefined ? '?' : nc}`;
+    const ncv = ncVal == null ? nodes[A.last].args[0] : ncVal;
+    el('text', { x: 8, y: 32, 'font-size': 10.5, fill: 'var(--bp-mut)' }, box).textContent = `${A.labels[k]} · nc=${ncv === undefined ? '?' : ncv}`;
     box.addEventListener('click', (ev) => { ev.stopPropagation(); select(A.last); });
   });
 }
@@ -344,14 +430,21 @@ function drawNode(g, i, p, arch) {
     width: W, height: H, rx: 7, fill: col, 'fill-opacity': i === sel ? 0.3 : 0.16,
     stroke: i === sel ? 'var(--bp-acc)' : col, 'stroke-width': i === sel ? 2.4 : 1.3,
   }, node);
-  el('text', { x: 8, y: 17, 'font-size': 12, fill: 'var(--bp-fg)' }, node).textContent = `${i} · ${trunc(n.module, 17)}`;
-  el('text', { x: 8, y: 32, 'font-size': 10.5, fill: 'var(--bp-mut)' }, node).textContent = trunc(arch ? argsBrief(n) : n.args.map(String).join(','), arch ? 17 : 26);
-  if (edited) el('circle', { cx: W - 9, cy: 9, r: 3, fill: '#f59e0b' }, node);
-  if (expansions[i]) el('text', { x: W - 10, y: 12, 'font-size': 11, fill: 'var(--bp-acc)', 'text-anchor': 'end' }, node).textContent = '⊟';
   if (arch) {
+    const divX = W - 36;
+    el('line', { x1: divX, y1: 6, x2: divX, y2: H - 6, stroke: 'var(--bp-bd)', 'stroke-width': 1 }, node);
+    el('text', { x: 8, y: 17, 'font-size': 12, fill: 'var(--bp-fg)' }, node).textContent = trunc(n.module, 14);
+    el('text', { x: 8, y: 32, 'font-size': 10.5, fill: 'var(--bp-mut)' }, node).textContent = trunc(argsBrief(n), 16);
+    el('text', { x: divX + 18, y: 17, 'font-size': 11, fill: 'var(--bp-fg)', 'text-anchor': 'middle' }, node).textContent = i;
     const st = stageOf(n);
-    if (st) el('text', { x: W - 8, y: 32, 'font-size': 9.5, fill: 'var(--bp-mut)', 'text-anchor': 'end' }, node).textContent = st;
+    if (st) el('text', { x: divX + 18, y: 32, 'font-size': 9.5, fill: 'var(--bp-mut)', 'text-anchor': 'middle' }, node).textContent = st;
+    if (edited) el('circle', { cx: divX - 7, cy: 9, r: 3, fill: '#f59e0b' }, node);
+    if (expansions[i]) el('text', { x: W + 7, y: 13, 'font-size': 11, fill: 'var(--bp-acc)', 'text-anchor': 'start' }, node).textContent = '⊟';
   } else {
+    el('text', { x: 8, y: 17, 'font-size': 12, fill: 'var(--bp-fg)' }, node).textContent = `${i} · ${trunc(n.module, 17)}`;
+    el('text', { x: 8, y: 32, 'font-size': 10.5, fill: 'var(--bp-mut)' }, node).textContent = trunc(n.args.map(String).join(','), 26);
+    if (edited) el('circle', { cx: W - 9, cy: 9, r: 3, fill: '#f59e0b' }, node);
+    if (expansions[i]) el('text', { x: W - 10, y: 12, 'font-size': 11, fill: 'var(--bp-acc)', 'text-anchor': 'end' }, node).textContent = '⊟';
     el('text', { x: W + 7, y: 25, 'font-size': 10, fill: 'var(--bp-mut)' }, node).textContent = stale && edited ? '?' : fmtShape(n.shape);
   }
   node.addEventListener('click', (ev) => { ev.stopPropagation(); select(i); });
@@ -426,6 +519,7 @@ function draw() {
   if (arch) {
     nodes.forEach((n, i) => { if (i !== arch.last) drawNode(g, i, p, true); });
     drawArchDetects(g, p);
+    drawArchLabels(g, p);
   } else {
     nodes.forEach((n, i) => drawNode(g, i, p, false));
   }
@@ -456,7 +550,8 @@ function select(i) {
     <div class="kv"><span>所属段</span><b>${n.section}</b></div>
     <div class="kv"><span>被引用</span><b>${consumers.length ? consumers.join(', ') : '—'}</b></div>
     <div class="row" style="margin-top:10px"><label>from（输入层，逗号分隔；负数=相对）</label>
-      <input id="f_from" value="${n.from.join(', ')}"></div>
+      <input id="f_from" value="${n.from.join(', ')}">
+      <div class="hint" id="f_from_abs">绝对层号：${absFrom(n.from.join(', '), i)}</div></div>
     <div class="two">
       <div class="row"><label>repeat</label><input id="f_rep" value="${n.repeat}"></div>
       <div class="row"><label>module</label><input id="f_mod" list="mods" value="${n.module}"><datalist id="mods">${opts}</datalist></div>
@@ -473,6 +568,9 @@ function select(i) {
   $('#apply').onclick = applyFields;
   $('#ins').onclick = () => insertAfter(i);
   $('#del').onclick = () => removeNode(i);
+  $('#f_from').addEventListener('input', (e) => {
+    $('#f_from_abs').textContent = '绝对层号：' + absFrom(e.target.value, i);
+  });
   $('#revert').onclick = () => {
     push();
     nodes[i] = { ...DATA.nodes[i], from: DATA.nodes[i].from.slice(), args: DATA.nodes[i].args.slice() };
@@ -481,6 +579,14 @@ function select(i) {
   if (ONLINE) { const b = $('#expand'); if (b) b.onclick = () => toggleExpand(i); }
 }
 
+function absFrom(text, i) {
+  const raw = String(text || '').match(/-?\d+/g);
+  if (!raw) return '—';
+  return raw.map((s) => {
+    const f = parseInt(s, 10), a = f < 0 ? i + f : f;
+    return a >= 0 && a < nodes.length ? a : '?';
+  }).join(', ');
+}
 function parseArgs(text) {
   if (!text.trim()) return [];
   return text.split(',').map((s) => {
