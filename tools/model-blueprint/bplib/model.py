@@ -37,16 +37,35 @@ def _shape(value):
     return None
 
 
+def _shapes(value):
+    """All tensor shapes in a hook argument (Concat/Detect receive several inputs)."""
+    import torch
+
+    if isinstance(value, torch.Tensor):
+        return [list(value.shape)]
+    if isinstance(value, (list, tuple)):
+        found = []
+        for item in value:
+            found.extend(_shapes(item))
+        return found
+    return []
+
+
 def inspect_model(model, imgsz):
     """Forward once and fingerprint every layer of model.model (one per YAML entry)."""
     import torch
 
     model.eval()
-    outs = {}
-    handles = [
-        m.register_forward_hook(lambda mod, inp, out, idx=i: outs.__setitem__(idx, _shape(out)))
-        for i, m in enumerate(model.model)
-    ]
+    ins, outs = {}, {}
+
+    def record(index):
+        def hook(_module, inputs, output):
+            ins[index] = _shapes(inputs)
+            outs[index] = _shape(output)
+
+        return hook
+
+    handles = [m.register_forward_hook(record(i)) for i, m in enumerate(model.model)]
     with torch.no_grad():
         model(torch.zeros(1, 3, imgsz, imgsz))
     for handle in handles:
@@ -55,6 +74,7 @@ def inspect_model(model, imgsz):
         {
             "i": i,
             "type": type(built).__name__,
+            "inputs": ins.get(i, []),
             "shape": outs.get(i),
             "params": int(sum(p.numel() for p in built.parameters())),
         }
@@ -103,6 +123,7 @@ def collect(model_yaml, imgsz):
                 "comment": comments[i] if i < len(comments) else "",
                 "lead": leads[i] if i < len(leads) else [],
                 "type": built.get("type"),
+                "inputs": built.get("inputs", []),
                 "shape": built.get("shape"),
                 "params": built.get("params"),
             }

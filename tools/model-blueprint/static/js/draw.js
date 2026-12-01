@@ -167,6 +167,8 @@ function drawArchDetects(g, p) {
     const ncv = ncVal == null ? nodes[A.last].args[0] : ncVal;
     el('text', { x: 8, y: 32, 'font-size': 10.5, fill: 'var(--bp-mut)' }, box).textContent = `${A.labels[k]} · nc=${ncv === undefined ? '?' : ncv}`;
     box.addEventListener('click', (ev) => { ev.stopPropagation(); select(A.last); });
+    box.addEventListener('mouseenter', () => showNodeTip(A.last));
+    box.addEventListener('mouseleave', hideNodeTip);
   });
 }
 function drawNode(g, i, p, arch) {
@@ -198,8 +200,8 @@ function drawNode(g, i, p, arch) {
   node.addEventListener('click', (ev) => { ev.stopPropagation(); select(i); });
   node.addEventListener('pointerdown', (ev) => startNodeDrag(ev, i));
   node.addEventListener('dblclick', (ev) => { ev.stopPropagation(); resetNodePos(i); });
-  node.addEventListener('mouseenter', () => { if (i !== sel) node.setAttribute('opacity', 0.82); });
-  node.addEventListener('mouseleave', () => node.removeAttribute('opacity'));
+  node.addEventListener('mouseenter', () => { if (i !== sel) node.setAttribute('opacity', 0.82); showNodeTip(i); });
+  node.addEventListener('mouseleave', () => { node.removeAttribute('opacity'); hideNodeTip(); });
 }
 function edgePath(a, b, p, lift) {
   if (nodes[a].pos || nodes[b].pos) return portPath(p[a], p[b], lastLayout.inSide[a], lastLayout.outSide[b]);
@@ -246,6 +248,7 @@ function drawExpansion(g, i, p) {
 }
 
 function draw() {
+  hideNodeTip();
   const p = layout();
   const g = $('#view');
   g.innerHTML = '';

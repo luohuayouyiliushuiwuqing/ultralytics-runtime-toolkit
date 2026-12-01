@@ -12,10 +12,13 @@ function select(i) {
     <div class="row" style="margin-top:10px"><label>内部结构</label>
       <button id="expand">${ex ? '收起' : '展开'}</button></div>
     ${ex ? `<div id="tree">${ex.rows.map((r) => `<div class="tnode" style="padding-left:${r.depth * 9}px"><span>${r.act ? r.type + ' · ' + r.act : r.type}</span><i>${r.params.toLocaleString()} · ${r.shape ? fmtShape(r.shape) : '—'}</i></div>`).join('')}</div>` : ''}`;
+  const inShapes = (n.inputs || []).map((s) => fmtShapeHWC(s) || fmtShape(s)).filter(Boolean);
   box.innerHTML = `
     <h4>#${i} · ${n.type}</h4>
-    <div class="kv"><span>输出形状</span><b>${stale ? '需重新解析' : fmtShape(n.shape)}</b></div>
+    <div class="kv"><span>输入形状</span><b>${stale ? '需重新解析' : (inShapes.length ? inShapes.join('<br>') : '—')}</b></div>
+    <div class="kv"><span>输出形状</span><b>${stale ? '需重新解析' : (fmtShapeHWC(n.shape) || fmtShape(n.shape))}</b></div>
     <div class="kv"><span>参数量</span><b>${n.params == null ? '—' : n.params.toLocaleString()}</b></div>
+    <div class="kv"><span>阶段</span><b>${stageOf(n) || '—'}</b></div>
     <div class="kv"><span>所属段</span><b>${n.section}</b></div>
     <div class="kv"><span>被引用</span><b>${consumers.length ? consumers.join(', ') : '—'}</b></div>
     <div class="row" style="margin-top:10px"><label>from（输入层，逗号分隔；负数=相对）</label>
@@ -185,7 +188,7 @@ async function recompute() {
     j.layers.forEach((L, i) => {
       const n = nodes[i];
       if (!n) return;
-      n.shape = L.shape; n.params = L.params; n.type = L.type;
+      n.shape = L.shape; n.params = L.params; n.type = L.type; n.inputs = L.inputs || [];
     });
     DATA.params_total = j.params_total;
     DATA.activation_counts = j.activation_counts;

@@ -24,6 +24,10 @@
   #canvas.drag { cursor: grabbing; }
   svg { width: 100%; height: 100%; display: block; }
   #hint { position: absolute; left: 10px; bottom: 8px; color: var(--bp-mut); font-size: 11px; pointer-events: none; }
+  #nodetip { position: absolute; z-index: 5; max-width: 300px; padding: 8px 10px; border: 1px solid var(--bp-bd); border-radius: 8px; background: var(--bp-card); color: var(--bp-fg); font-size: 11px; line-height: 1.55; box-shadow: 0 8px 22px rgba(0,0,0,.18); pointer-events: none; display: none; }
+  #nodetip .tip-head { font-size: 12px; margin-bottom: 3px; }
+  #nodetip .tip-row { display: flex; justify-content: space-between; gap: 14px; color: var(--bp-mut); }
+  #nodetip .tip-row b { color: var(--bp-fg); font-weight: 500; text-align: right; overflow-wrap: anywhere; }
   #side { width: 330px; border-left: 1px solid var(--bp-bd); display: flex; flex-direction: column; min-height: 0; }
   #insp { padding: 10px; overflow: auto; flex: 1; }
   #empty { color: var(--bp-mut); padding: 16px 10px; }

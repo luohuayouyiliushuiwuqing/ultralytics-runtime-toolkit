@@ -1,5 +1,42 @@
 
 const svg = $('#svg');
+const tip = document.createElement('div');
+tip.id = 'nodetip';
+$('#canvas').appendChild(tip);
+function tipRow(label, value) {
+  const row = document.createElement('div');
+  row.className = 'tip-row';
+  const k = document.createElement('span');
+  k.textContent = label;
+  const v = document.createElement('b');
+  v.textContent = value;
+  row.append(k, v);
+  tip.appendChild(row);
+}
+function hideNodeTip() { tip.style.display = 'none'; }
+function showNodeTip(i) {
+  const n = nodes[i], p = lastLayout && lastLayout.pos[i];
+  if (!n || !p || nodeDrag) return;
+  tip.textContent = '';
+  const head = document.createElement('div');
+  head.className = 'tip-head';
+  head.textContent = `#${i} · ${n.module}${n.type && n.type !== n.module ? ' · ' + n.type : ''}`;
+  tip.appendChild(head);
+  const ins = (n.inputs || []).map((s) => fmtShapeHWC(s) || fmtShape(s)).filter(Boolean);
+  tipRow('输入', ins.length ? ins.join(' + ') : '—');
+  tipRow('输出', fmtShapeHWC(n.shape) || fmtShape(n.shape));
+  tipRow('参数量', n.params == null ? '—' : n.params.toLocaleString());
+  const st = stageOf(n);
+  if (st) tipRow('阶段', st);
+  tipRow('from', `${n.from.join(', ')} → ${absFrom(n.from.join(', '), i)}`);
+  if (n.args && n.args.length) tipRow('args', n.args.map(String).join(', '));
+  tip.style.display = 'block';
+  const rect = $('#canvas').getBoundingClientRect();
+  const x = view.x + (p.x + W) * view.k + 10;
+  const y = view.y + p.y * view.k;
+  tip.style.left = Math.max(6, Math.min(x, rect.width - tip.offsetWidth - 6)) + 'px';
+  tip.style.top = Math.max(6, Math.min(y, rect.height - tip.offsetHeight - 6)) + 'px';
+}
 let drag = null;
 svg.addEventListener('wheel', (e) => {
   e.preventDefault();
@@ -36,6 +73,7 @@ let lastTap = { i: -1, t: 0 };
 function startNodeDrag(e, i) {
   if (e.button !== 0) return;
   e.stopPropagation();
+  hideNodeTip();
   if (i === nodes.length - 1) return;
   const now = performance.now();
   if (lastTap.i === i && now - lastTap.t < 350) {
