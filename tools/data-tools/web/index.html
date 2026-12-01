@@ -105,8 +105,9 @@ input:focus, select:focus { border-color: var(--acc); box-shadow: 0 0 0 3px colo
 .field label { display: block; font-size: 11px; color: var(--muted); margin-bottom: 4px; }
 .field .req { color: var(--warn); }
 .field .help { margin-top: 4px; font-size: 11px; color: var(--muted); }
-.path-field { display: flex; gap: 6px; }
-.path-field button { height: 35px; padding: 0 10px; }
+.path-field { display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; }
+.path-field input { flex: 1 1 auto; min-width: 0; width: auto; }
+.path-field button { flex: 0 0 auto; height: 36px; padding: 0 12px; white-space: nowrap; }
 .check { display: flex; align-items: center; gap: 8px; height: 36px; padding-top: 16px; }
 .check input { width: 16px; height: 16px; }
 .form-actions { display: flex; align-items: center; gap: 12px; margin-top: 14px; }
