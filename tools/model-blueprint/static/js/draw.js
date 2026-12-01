@@ -17,7 +17,13 @@ function fmtShape(s) { return s ? s.slice(1).join('×') : '—'; }
 function fmtShapeHWC(s) { return s && s.length >= 4 ? `${s[2]}×${s[3]}×${s[1]}` : ''; }
 function stageOf(n) {
   const m = (n.comment || '').match(/(P\d)\/(\d+)/i);
-  return m ? m[1] + '/' + m[2] : '';
+  if (m) return m[1] + '/' + m[2];
+  const s = n.shape;
+  if (!s || s.length < 4 || !imgsz) return '';
+  const stride = imgsz / s[2];
+  const level = Math.log2(stride);
+  if (stride < 2 || Math.abs(level - Math.round(level)) > 0.02) return '';
+  return `P${Math.round(level)}/${Math.round(stride)}`;
 }
 function argsBrief(n) {
   const a = n.args || [], m = n.module;
@@ -163,15 +169,71 @@ function drawArchDetects(g, p) {
     const box = el('g', { transform: `translate(${A.detectX},${y})`, style: 'cursor:pointer' }, g);
     const hot = sel === A.last;
     el('rect', { width: W, height: H, rx: 7, fill: '#eab308', 'fill-opacity': hot ? 0.3 : 0.16, stroke: hot ? 'var(--bp-acc)' : '#eab308', 'stroke-width': hot ? 2.4 : 1.3 }, box);
-    el('text', { x: 8, y: 17, 'font-size': 12, fill: 'var(--bp-fg)' }, box).textContent = 'Detect';
-    const ncv = ncVal == null ? nodes[A.last].args[0] : ncVal;
-    el('text', { x: 8, y: 32, 'font-size': 10.5, fill: 'var(--bp-mut)' }, box).textContent = `${A.labels[k]} · nc=${ncv === undefined ? '?' : ncv}`;
+    if (detailOn) {
+      const last = nodes[A.last];
+      drawDetailBody(box, {
+        name: 'Detect',
+        args: argsBrief(last),
+        params: last.params,
+        stage: A.labels[k],
+        inputs: [{ id: a, shape: fmtShapeHWC(nodes[a].shape) || '—' }],
+        output: fmtShapeHWC(last.shape) || fmtShape(last.shape),
+        consumers: [],
+      }, A.last);
+    } else {
+      el('text', { x: 8, y: 17, 'font-size': 12, fill: 'var(--bp-fg)' }, box).textContent = 'Detect';
+      const ncv = ncVal == null ? nodes[A.last].args[0] : ncVal;
+      el('text', { x: 8, y: 32, 'font-size': 10.5, fill: 'var(--bp-mut)' }, box).textContent = `${A.labels[k]} · nc=${ncv === undefined ? '?' : ncv}`;
+    }
     box.addEventListener('click', (ev) => { ev.stopPropagation(); select(A.last); });
     box.addEventListener('mouseenter', () => showNodeTip(A.last));
     box.addEventListener('mouseleave', hideNodeTip);
   });
 }
-function drawNode(g, i, p, arch) {
+function nodeInputRows(n, i) {
+  const froms = n.from.map((f) => (f < 0 ? i + f : f));
+  const shapes = n.inputs || [];
+  const rows = [];
+  const count = Math.min(3, Math.max(froms.length, shapes.length));
+  for (let k = 0; k < count; k++) {
+    const f = froms[k];
+    rows.push({ id: f == null ? '?' : f >= 0 ? f : f === -1 ? 'img' : '?', shape: fmtShapeHWC(shapes[k]) || '—' });
+  }
+  return rows;
+}
+function drawDetailBody(node, info, id) {
+  const leftW = 100, rightX = W - 100;
+  el('line', { x1: leftW, y1: 6, x2: leftW, y2: H - 6, stroke: 'var(--bp-bd)', 'stroke-width': 1 }, node);
+  el('line', { x1: rightX, y1: 6, x2: rightX, y2: H - 6, stroke: 'var(--bp-bd)', 'stroke-width': 1 }, node);
+  el('text', { x: 8, y: 15, 'font-size': 9, fill: 'var(--bp-mut)' }, node).textContent = '输入';
+  info.inputs.forEach((r, k) => {
+    el('text', { x: 8, y: 34 + k * 17, 'font-size': 9, fill: 'var(--bp-fg)' }, node).textContent = `${r.id} · ${r.shape}`;
+  });
+  el('text', { x: leftW + 10, y: 30, 'font-size': 11, fill: 'var(--bp-fg)' }, node).textContent = `#${id}`;
+  el('text', { x: leftW + 36, y: 30, 'font-size': info.name.length > 14 ? 11 : 12, fill: 'var(--bp-fg)' }, node).textContent = info.name;
+  const args = info.args || '—';
+  el('text', { x: rightX - 10, y: 30, 'font-size': args.length > 22 ? 8 : 9, fill: 'var(--bp-mut)', 'text-anchor': 'end' }, node).textContent = args;
+  el('text', { x: leftW + 10, y: 66, 'font-size': 9.5, fill: 'var(--bp-mut)' }, node).textContent = info.params == null ? '—' : `${info.params.toLocaleString()} params`;
+  el('text', { x: rightX - 10, y: 66, 'font-size': 9.5, fill: 'var(--bp-mut)', 'text-anchor': 'end' }, node).textContent = info.stage || '—';
+  el('text', { x: rightX + 10, y: 15, 'font-size': 9, fill: 'var(--bp-mut)' }, node).textContent = '输出';
+  el('text', { x: rightX + 10, y: 34, 'font-size': 10, fill: 'var(--bp-fg)' }, node).textContent = info.output || '—';
+  const cons = info.consumers || [];
+  if (cons.length) {
+    const lines = [];
+    let cur = '→';
+    cons.forEach((c) => {
+      const add = (cur === '→' ? ' ' : ', ') + c;
+      if (cur !== '→' && (cur + add).length > 12) { lines.push(cur); cur = String(c); }
+      else cur += add;
+    });
+    if (cur) lines.push(cur);
+    const t = el('text', { x: rightX + 10, y: 52, 'font-size': 8.5, fill: 'var(--bp-mut)' }, node);
+    lines.slice(0, 4).forEach((line, k) => {
+      el('tspan', { x: rightX + 10, dy: k ? 13 : 0 }, t).textContent = line;
+    });
+  }
+}
+function drawNode(g, i, p) {
   const n = nodes[i];
   const col = colorOf(n.module);
   const node = el('g', { transform: `translate(${p[i].x},${p[i].y})`, style: 'cursor:grab' }, g);
@@ -180,7 +242,17 @@ function drawNode(g, i, p, arch) {
     width: W, height: H, rx: 7, fill: col, 'fill-opacity': i === sel ? 0.3 : 0.16,
     stroke: i === sel ? 'var(--bp-acc)' : col, 'stroke-width': i === sel ? 2.4 : 1.3,
   }, node);
-  if (arch) {
+  if (detailOn) {
+    drawDetailBody(node, {
+      name: n.module,
+      args: argsBrief(n) || n.args.map(String).join(','),
+      params: n.params,
+      stage: stageOf(n),
+      inputs: nodeInputRows(n, i),
+      output: fmtShapeHWC(n.shape) || fmtShape(n.shape),
+      consumers: edges().filter((e) => e[0] === i).map((e) => e[1]),
+    }, i);
+  } else {
     const divX = W - 36;
     el('line', { x1: divX, y1: 6, x2: divX, y2: H - 6, stroke: 'var(--bp-bd)', 'stroke-width': 1 }, node);
     el('text', { x: 8, y: 17, 'font-size': 12, fill: 'var(--bp-fg)' }, node).textContent = trunc(n.module, 14);
@@ -188,42 +260,14 @@ function drawNode(g, i, p, arch) {
     el('text', { x: divX + 18, y: 17, 'font-size': 11, fill: 'var(--bp-fg)', 'text-anchor': 'middle' }, node).textContent = i;
     const st = stageOf(n);
     if (st) el('text', { x: divX + 18, y: 32, 'font-size': 9.5, fill: 'var(--bp-mut)', 'text-anchor': 'middle' }, node).textContent = st;
-    if (edited) el('circle', { cx: divX - 7, cy: 9, r: 3, fill: '#f59e0b' }, node);
-    if (expansions[i]) el('text', { x: W + 7, y: 13, 'font-size': 11, fill: 'var(--bp-acc)', 'text-anchor': 'start' }, node).textContent = '⊟';
-  } else {
-    el('text', { x: 8, y: 17, 'font-size': 12, fill: 'var(--bp-fg)' }, node).textContent = `${i} · ${trunc(n.module, 17)}`;
-    el('text', { x: 8, y: 32, 'font-size': 10.5, fill: 'var(--bp-mut)' }, node).textContent = trunc(n.args.map(String).join(','), 26);
-    if (edited) el('circle', { cx: W - 9, cy: 9, r: 3, fill: '#f59e0b' }, node);
-    if (expansions[i]) el('text', { x: W - 10, y: 12, 'font-size': 11, fill: 'var(--bp-acc)', 'text-anchor': 'end' }, node).textContent = '⊟';
-    el('text', { x: W + 7, y: 25, 'font-size': 10, fill: 'var(--bp-mut)' }, node).textContent = stale && edited ? '?' : fmtShape(n.shape);
   }
+  if (edited) el('circle', { cx: W - 8, cy: 9, r: 3, fill: '#f59e0b' }, node);
+  if (expansions[i]) el('text', { x: W + 7, y: 13, 'font-size': 11, fill: 'var(--bp-acc)', 'text-anchor': 'start' }, node).textContent = '⊟';
   node.addEventListener('click', (ev) => { ev.stopPropagation(); select(i); });
   node.addEventListener('pointerdown', (ev) => startNodeDrag(ev, i));
   node.addEventListener('dblclick', (ev) => { ev.stopPropagation(); resetNodePos(i); });
   node.addEventListener('mouseenter', () => { if (i !== sel) node.setAttribute('opacity', 0.82); showNodeTip(i); });
   node.addEventListener('mouseleave', () => { node.removeAttribute('opacity'); hideNodeTip(); });
-}
-function edgePath(a, b, p, lift) {
-  if (nodes[a].pos || nodes[b].pos) return portPath(p[a], p[b], lastLayout.inSide[a], lastLayout.outSide[b]);
-  const x1 = p[a].x + W, y1 = p[a].y + H / 2, x2 = p[b].x, y2 = p[b].y + H / 2;
-  const dx = Math.max(28, (x2 - x1) / 2);
-  const ly = lift || 0;
-  return `M ${x1} ${y1} C ${x1 + dx} ${y1 + ly}, ${x2 - dx} ${y2 + ly}, ${x2} ${y2}`;
-}
-
-function drawLaneBands(g) {
-  const L = lastLayout.lanes;
-  const x0 = 12, x1 = L.x1;
-  L.bands.forEach((b, k) => {
-    el('rect', { class: 'lane-band', x: x0, y: b.y, width: x1 - x0, height: b.h, rx: 8, fill: 'var(--bp-card)', 'fill-opacity': k % 2 ? 0.55 : 0.28 }, g);
-    const t = el('text', { x: x0 + 8, y: b.y + 12, 'font-size': 10, fill: 'var(--bp-mut)' }, g);
-    t.textContent = b.label + ' lane';
-  });
-  if (L.dividerX != null) {
-    el('line', { x1: L.dividerX, y1: L.bands[0].y - 6, x2: L.dividerX, y2: L.bottom + 8, stroke: 'var(--bp-bd)', 'stroke-dasharray': '4 4' }, g);
-    const t = el('text', { x: L.dividerX + 6, y: L.bottom + 18, 'font-size': 10, fill: 'var(--bp-mut)' }, g);
-    t.textContent = 'backbone | neck/head';
-  }
 }
 
 function drawExpansion(g, i, p) {
@@ -253,30 +297,15 @@ function draw() {
   const g = $('#view');
   g.innerHTML = '';
   g.setAttribute('transform', `translate(${view.x},${view.y}) scale(${view.k})`);
-  const arch = lastLayout.arch;
-  const L = lastLayout.lanes;
-  if (arch) drawArchGroups(g);
-  if (L) drawLaneBands(g);
+  const A = lastLayout.arch;
+  drawArchGroups(g);
   for (const [a, b] of edges()) {
     const hot = sel >= 0 && (b === sel || a === sel);
-    if (arch) { drawArchEdge(g, a, b, p, hot); continue; }
-    const sameRow = L && b !== L.last && L.laneOf[a] === L.laneOf[b];
-    const cross = L && b !== L.last && !sameRow;
-    const long = sameRow && Math.abs(p[b].x - p[a].x) > XGAP * 1.6;
-    const attrs = {
-      d: edgePath(a, b, p, long ? 47 : 0), fill: 'none', stroke: hot ? 'var(--bp-acc)' : 'var(--bp-bd)',
-      'stroke-width': hot ? 2.2 : 1.3, 'marker-end': 'url(#arrow)', opacity: hot ? 1 : 0.75,
-    };
-    if (cross) attrs['stroke-dasharray'] = '5 4';
-    el('path', attrs, g);
+    drawArchEdge(g, a, b, p, hot);
   }
-  if (arch) {
-    nodes.forEach((n, i) => { if (i !== arch.last) drawNode(g, i, p, true); });
-    drawArchDetects(g, p);
-    drawArchLabels(g, p);
-  } else {
-    nodes.forEach((n, i) => drawNode(g, i, p, false));
-  }
+  nodes.forEach((n, i) => { if (i !== A.last) drawNode(g, i, p); });
+  drawArchDetects(g, p);
+  if (!detailOn) drawArchLabels(g, p);
   Object.keys(expansions).forEach((key) => { const i = Number(key); if (p[i]) drawExpansion(g, i, p[i]); });
   $('#undo').disabled = hist.length === 0;
   const dirty = nodes.filter((n, i) => isEdited(n, i)).length;

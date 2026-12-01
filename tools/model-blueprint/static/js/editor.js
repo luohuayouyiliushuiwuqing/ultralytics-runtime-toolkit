@@ -56,7 +56,7 @@ function absFrom(text, i) {
   if (!raw) return '—';
   return raw.map((s) => {
     const f = parseInt(s, 10), a = f < 0 ? i + f : f;
-    return a >= 0 && a < nodes.length ? a : '?';
+    return a >= 0 && a < nodes.length ? a : a === -1 ? 'img' : '?';
   }).join(', ');
 }
 function parseArgs(text) {

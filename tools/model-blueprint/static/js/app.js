@@ -16,7 +16,7 @@ function tipRow(label, value) {
 function hideNodeTip() { tip.style.display = 'none'; }
 function showNodeTip(i) {
   const n = nodes[i], p = lastLayout && lastLayout.pos[i];
-  if (!n || !p || nodeDrag) return;
+  if (!n || !p || nodeDrag || detailOn) return;
   tip.textContent = '';
   const head = document.createElement('div');
   head.className = 'tip-head';
@@ -120,7 +120,7 @@ function fit(overview) {
   const r = svg.getBoundingClientRect();
   const rw = r.width || 900, rh = r.height || 640;
   const k = Math.min(1.15, Math.min((rw - 20) / w, (rh - 20) / h));
-  view.k = overview ? Math.max(0.12, k) : Math.max(0.8, k);
+  view.k = overview ? Math.max(0.12, k) : Math.max(detailOn ? 0.3 : 0.8, k);
   view.x = 12; view.y = 12;
   draw();
 }
@@ -136,13 +136,18 @@ window.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); download(); }
 });
 
+function hintText() {
+  return '滚轮缩放 · 拖动空白平移 · 拖拽节点移动（双击复位） · ' + (detailOn ? '节点框内显示详情' : '悬停节点看详情') + ' · 点击节点编辑 · Backbone 左列、FPN/PAN 双列、检测头按尺度对齐';
+}
 $('#fname').textContent = DATA.source.name;
-$('#mode').value = mode;
-$('#mode').addEventListener('change', (e) => {
-  mode = e.target.value;
-  try { localStorage.setItem('bp.view', mode); } catch (err) {}
+$('#hint').textContent = hintText();
+$('#detail').checked = detailOn;
+$('#detail').addEventListener('change', (e) => {
+  applyScale(e.target.checked);
+  try { localStorage.setItem('bp.detail', e.target.checked ? '1' : '0'); } catch (err) {}
+  $('#hint').textContent = hintText();
   expansions = {};
-  if (sel >= 0) select(sel); else draw();
+  draw();
   fit(true);
 });
 $('#act').innerHTML = (ACTS.includes(act) ? ACTS : [act, ...ACTS]).map((a) => `<option>${a}</option>`).join('');

@@ -3,8 +3,20 @@ const DATA = __MODEL_JSON__;
 const MODS = DATA.modules;
 const $ = (s) => document.querySelector(s);
 const NS = 'http://www.w3.org/2000/svg';
-const W = 154, H = 40, XGAP = 186, YGAP = 50, LANE_GAP = 132;
-const ARCH_GAP = 256, ARCH_VGAP = 88, ARCH_TOP = 72;
+const SCALES = {
+  simple: { w: 154, h: 40, gap: 256, vgap: 88 },
+  detail: { w: 480, h: 96, gap: 560, vgap: 132 },
+};
+let W = SCALES.simple.w, H = SCALES.simple.h;
+let ARCH_GAP = SCALES.simple.gap, ARCH_VGAP = SCALES.simple.vgap;
+const ARCH_TOP = 72;
+let detailOn = false;
+function applyScale(on) {
+  detailOn = !!on;
+  const s = SCALES[detailOn ? 'detail' : 'simple'];
+  W = s.w; H = s.h; ARCH_GAP = s.gap; ARCH_VGAP = s.vgap;
+}
+try { applyScale(localStorage.getItem('bp.detail') === '1'); } catch (e) { applyScale(false); }
 
 const ONLINE = !!DATA.online;
 let nodes = DATA.nodes.map((n) => ({ ...n, from: n.from.slice(), args: n.args.slice() }));
@@ -15,8 +27,6 @@ let stale = false;
 let ncVal = DATA.meta.nc == null ? null : Number(DATA.meta.nc);
 let ncTouched = false;
 let imgsz = Number(DATA.meta.imgsz) || 640;
-let mode = 'arch';
-try { mode = localStorage.getItem('bp.view') || 'arch'; } catch (e) { mode = 'arch'; }
 let expansions = {};
 let lastLayout = null;
 const ACTS = ['nn.SiLU()', 'nn.ReLU()', 'nn.LeakyReLU(0.1)', 'nn.GELU()', 'nn.Mish()', 'nn.Hardswish()', 'nn.ReLU6()'];
@@ -48,52 +58,6 @@ function depthMap() {
     for (const f of inputs(nodes[i], i)) if (f >= 0 && f < i) depth[i] = Math.max(depth[i], depth[f] + 1);
   }
   return depth;
-}
-function chainLayout() {
-  const depth = depthMap();
-  const pos = nodes.map((n, i) => ({ x: 40 + depth[i] * XGAP, y: 26 + i * YGAP }));
-  return { pos: pinPositions(pos), lanes: null };
-}
-function laneMap() {
-  const last = nodes.length - 1;
-  let anchors = inputs(nodes[last], last).filter((f) => f >= 0 && f < last);
-  anchors = anchors.length ? [...new Set(anchors)] : [last];
-  const succ = Array.from({ length: nodes.length }, () => []);
-  nodes.forEach((n, i) => inputs(n, i).forEach((f) => { if (f >= 0 && f < nodes.length) succ[f].push(i); }));
-  const reach = nodes.map(() => new Set());
-  anchors.forEach((a, k) => reach[a].add(k));
-  for (let i = nodes.length - 1; i >= 0; i--) for (const s of succ[i]) for (const v of reach[s]) reach[i].add(v);
-  const laneOf = nodes.map((n, i) => (i === last || !reach[i].size ? 0 : Math.min(...reach[i])));
-  return { anchors, laneOf, last, count: anchors.length };
-}
-function lanesLayout() {
-  const depth = depthMap();
-  const { anchors, laneOf, count, last } = laneMap();
-  const pos = new Array(nodes.length);
-  const seen = {};
-  nodes.forEach((n, i) => {
-    if (i === last) return;
-    const key = laneOf[i] + ':' + depth[i];
-    const k = (seen[key] = (seen[key] === undefined ? -1 : seen[key]) + 1);
-    pos[i] = { x: 40 + depth[i] * XGAP, y: 40 + laneOf[i] * LANE_GAP + k * (H + 14) };
-  });
-  pos[last] = { x: 40 + (Math.max(...depth) + 1) * XGAP, y: 40 + Math.floor((count - 1) / 2) * LANE_GAP };
-  pinPositions(pos);
-  const labels = anchors.map((a, k) => {
-    const m = (nodes[a]?.comment || '').match(/\((P\d\/\d+)/i);
-    return m ? m[1] : 'out-' + (k + 1);
-  });
-  const bands = labels.map((label, k) => ({ label, y: 40 + k * LANE_GAP - 22, h: LANE_GAP - 26 }));
-  const headStart = nodes.findIndex((n) => n.section === 'head');
-  return {
-    pos,
-    lanes: {
-      labels, bands, laneOf, last, count,
-      x1: Math.max(...pos.map((q) => q.x)) + W + 60,
-      dividerX: headStart > 0 ? pos[headStart].x - 16 : null,
-      bottom: bands[bands.length - 1].y + bands[bands.length - 1].h,
-    },
-  };
 }
 function archLayout() {
   const depth = depthMap();
@@ -180,7 +144,7 @@ function archLayout() {
   return { pos, arch: { last, anchors, labels, detectX, groups, backbone, fpn: fpnSorted, pan: panSorted, edgeD } };
 }
 function layout() {
-  lastLayout = mode === 'chain' ? chainLayout() : mode === 'lanes' ? lanesLayout() : archLayout();
+  lastLayout = archLayout();
   const p = lastLayout.pos;
   lastLayout.inSide = nodes.map(() => new Set());
   lastLayout.outSide = nodes.map(() => new Set());

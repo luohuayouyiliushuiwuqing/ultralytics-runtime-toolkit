@@ -44,6 +44,7 @@
   .btnrow { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
   h4 { margin: 0 0 8px; font-size: 12px; font-weight: 600; }
   .chip input { width: 52px; font: inherit; font-size: 11px; background: transparent; color: inherit; border: 0; outline: 0; }
+  .chip input#detail { width: auto; margin: 0; accent-color: var(--bp-acc); }
   #tree { max-height: 210px; overflow: auto; border: 1px solid var(--bp-bd); border-radius: 6px; padding: 4px 6px; margin-top: 6px; }
   .tnode { display: flex; justify-content: space-between; gap: 8px; font-size: 10.5px; padding: 1px 0; white-space: nowrap; }
   .tnode i { font-style: normal; color: var(--bp-mut); }
