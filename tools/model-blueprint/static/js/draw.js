@@ -48,6 +48,47 @@ function roundedPath(points, radius = 22) {
   const [xn, yn] = points[points.length - 1];
   return `${d} L ${xn} ${yn}`;
 }
+function nodeSides(P) {
+  return [
+    { side: 'right', x: P.x + W, y: P.y + H / 2, nx: 1, ny: 0, out: true },
+    { side: 'bottom', x: P.x + W / 2, y: P.y + H, nx: 0, ny: 1, out: true },
+    { side: 'left', x: P.x, y: P.y + H / 2, nx: -1, ny: 0, out: false },
+    { side: 'top', x: P.x + W / 2, y: P.y, nx: 0, ny: -1, out: false },
+  ];
+}
+function bestPorts(PA, PB, inSet, outSet) {
+  let best = null;
+  for (const o of nodeSides(PA)) {
+    for (const i of nodeSides(PB)) {
+      const dx = i.x - o.x, dy = i.y - o.y;
+      const d = Math.hypot(dx, dy) || 1;
+      const okOut = o.nx * dx + o.ny * dy >= -1;
+      const okIn = i.nx * (o.x - i.x) + i.ny * (o.y - i.y) >= -1;
+      const facing = o.nx === 0 && i.nx === 0 && o.ny === -i.ny;
+      const clash = (inSet && inSet.has(o.side) ? 2000 : 0) + (outSet && outSet.has(i.side) ? 2000 : 0);
+      const score = d + (o.out ? 0 : 15) + (i.out ? 15 : 0) - (facing ? 30 : 0) + clash + (okOut ? 0 : 500) + (okIn ? 0 : 500);
+      if (!best || score < best.score) best = { o, i, d, score };
+    }
+  }
+  return best;
+}
+function shiftPort(port, P, Q) {
+  if (port.side === 'right' || port.side === 'left') {
+    const dy = Q.y + H / 2 - (P.y + H / 2);
+    return { ...port, y: port.y + Math.max(-12, Math.min(12, dy * 0.18)) };
+  }
+  const dx = Q.x + W / 2 - (P.x + W / 2);
+  return { ...port, x: port.x + Math.max(-30, Math.min(30, dx * 0.18)) };
+}
+function portCubic(o, i) {
+  const d = Math.hypot(i.x - o.x, i.y - o.y) || 1;
+  const k = Math.max(12, Math.min(70, d / 2));
+  return `M ${o.x} ${o.y} C ${o.x + o.nx * k} ${o.y + o.ny * k}, ${i.x + i.nx * k} ${i.y + i.ny * k}, ${i.x} ${i.y}`;
+}
+function portPath(PA, PB, inSet, outSet) {
+  const { o, i } = bestPorts(PA, PB, inSet, outSet);
+  return portCubic(shiftPort(o, PA, PB), shiftPort(i, PB, PA));
+}
 function archEdgePath(a, b, p) {
   const A = lastLayout.arch, PA = p[a], PB = p[b];
   if (b === A.last) {
@@ -57,30 +98,16 @@ function archEdgePath(a, b, p) {
       const q = p[i];
       return q && q.x >= x1 && q.x + W <= dx + 1 && Math.abs(q.y - PA.y) < H;
     });
-    if (!blocked) return `M ${x1} ${y} L ${dx} ${y}`;
+    if (!blocked) {
+      if (x1 <= dx) return `M ${x1} ${y} L ${dx} ${y}`;
+      return portPath(PA, { x: dx, y: PA.y });
+    }
     const ch = ARCH_TOP - 20, xx = dx - 16;
     return roundedPath([[x1, y], [x1 + 12, y], [x1 + 12, ch], [xx, ch], [xx, y], [dx, y]]);
   }
   const special = A.edgeD[a + '-' + b];
   if (special) return roundedPath(special);
-  if (Math.abs(PA.x - PB.x) < 1) {
-    const down = PB.y >= PA.y;
-    const x = PA.x + W / 2;
-    const y1 = down ? PA.y + H : PA.y;
-    const y2 = down ? PB.y : PB.y + H;
-    return `M ${x} ${y1} L ${x} ${y2}`;
-  }
-  const feedsDetect = inputs(nodes[A.last], A.last).indexOf(a) >= 0;
-  if (feedsDetect) {
-    // 该节点同时连 Detect：从上下边出线，避免与同一侧的检测线相切
-    const sx = PA.x + W * 0.72, ex = PB.x, ey = PB.y + H / 2;
-    const sy = PB.y > PA.y ? PA.y + H : PA.y;
-    return `M ${sx} ${sy} C ${sx + 40} ${sy}, ${ex - 70} ${ey}, ${ex} ${ey}`;
-  }
-  const y1 = PA.y + H / 2, y2 = PB.y + H / 2;
-  if (Math.abs(y1 - y2) < 1) return `M ${PA.x + W} ${y1} L ${PB.x} ${y2}`;
-  const x1 = PA.x + W, x2 = PB.x, dx = (x2 - x1) / 2;
-  return `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
+  return portPath(PA, PB, lastLayout.inSide[a], lastLayout.outSide[b]);
 }
 function drawArchGroups(g) {
   const A = lastLayout.arch, p = lastLayout.pos;
@@ -114,11 +141,6 @@ function archLabelPos(a, b, p) {
     return { x: (x1 + 12 + dx - 16) / 2, y: ARCH_TOP - 24, anchor: 'middle' };
   }
   if (Math.abs(PA.x - PB.x) < 1) return { x: PA.x + W / 2 + 8, y: (PA.y + PB.y + H) / 2, anchor: 'start' };
-  if (inputs(nodes[A.last], A.last).indexOf(a) >= 0) {
-    const sx = PA.x + W * 0.72, sy = PB.y > PA.y ? PA.y + H : PA.y;
-    const ex = PB.x, ey = PB.y + H / 2;
-    return { x: (sx + 3 * (sx + 40) + 3 * (ex - 70) + ex) / 8, y: (sy + 3 * sy + 3 * ey + ey) / 8 - 6, anchor: 'middle' };
-  }
   return { x: (PA.x + W + PB.x) / 2, y: (PA.y + PB.y + H) / 2 - 6, anchor: 'middle' };
 }
 function drawArchLabels(g, p) {
@@ -180,6 +202,7 @@ function drawNode(g, i, p, arch) {
   node.addEventListener('mouseleave', () => node.removeAttribute('opacity'));
 }
 function edgePath(a, b, p, lift) {
+  if (nodes[a].pos || nodes[b].pos) return portPath(p[a], p[b], lastLayout.inSide[a], lastLayout.outSide[b]);
   const x1 = p[a].x + W, y1 = p[a].y + H / 2, x2 = p[b].x, y2 = p[b].y + H / 2;
   const dx = Math.max(28, (x2 - x1) / 2);
   const ly = lift || 0;

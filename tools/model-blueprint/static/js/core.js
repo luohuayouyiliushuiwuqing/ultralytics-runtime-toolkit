@@ -181,7 +181,31 @@ function archLayout() {
 }
 function layout() {
   lastLayout = mode === 'chain' ? chainLayout() : mode === 'lanes' ? lanesLayout() : archLayout();
-  return lastLayout.pos;
+  const p = lastLayout.pos;
+  lastLayout.inSide = nodes.map(() => new Set());
+  lastLayout.outSide = nodes.map(() => new Set());
+  const SIDES = ['top', 'bottom', 'left', 'right'];
+  const votes = nodes.map(() => ({ top: [0, 0], bottom: [0, 0], left: [0, 0], right: [0, 0] }));
+  const vote = (i, side, dir) => { const v = votes[i] && votes[i][side]; if (v) v[dir] += 1; };
+  const last = nodes.length - 1;
+  nodes.forEach((n, i) => inputs(n, i).forEach((f) => {
+    if (f < 0 || f >= nodes.length || f === i || !p[f] || !p[i]) return;
+    const multi = lastLayout.arch && lastLayout.arch.edgeD[f + '-' + i];
+    if (i === last || multi) { vote(f, 'right', 1); vote(i, 'left', 0); return; }
+    const best = bestPorts(p[f], p[i], null, null);
+    vote(f, best.o.side, 1);
+    vote(i, best.i.side, 0);
+  }));
+  votes.forEach((v, i) => {
+    SIDES.forEach((side) => {
+      const ins = v[side][0], outs = v[side][1];
+      if (!ins && !outs) return;
+      const keepIn = ins > outs || (ins === outs && (side === 'top' || side === 'left'));
+      if (keepIn) lastLayout.inSide[i].add(side);
+      else lastLayout.outSide[i].add(side);
+    });
+  });
+  return p;
 }
 function edges() {
   const out = [];
