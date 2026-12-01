@@ -2,12 +2,17 @@
 
 把 Ultralytics 的模型 YAML 渲染成可点击、可编辑、可导出的蓝图。
 
+## 运行环境
+
+- 需要一个装有 `torch`、`opencv-python`、`pyyaml` 的 Python 环境；启动时会检查，缺失会直接给出提示。
+- 工具优先加载仓库内的 `ultralytics/` 子模块源码，无需 `pip install ultralytics`，与模型 YAML 保持同版本。
+
 ## 用法
 
 ```bash
-PY=/code/ultralytics/.venv/bin/python
+PY=./.venv/bin/python   # 项目内环境，需装好 torch/opencv/pyyaml
 $PY tools/model-blueprint/blueprint.py render ultralytics/ultralytics/cfg/models/11/yolo11.yaml -o tools/model-blueprint/out/yolo11.blueprint.html
-$PY tools/model-blueprint/blueprint.py render /code/yolo26_relu/yolo26x_relu.yaml --imgsz 640   # 默认输出到当前目录
+$PY tools/model-blueprint/blueprint.py render ultralytics/ultralytics/cfg/models/26/yolo26-p2.yaml --imgsz 640   # 默认输出到当前目录
 ```
 
 打开生成的 HTML（单文件，无 CDN、无服务端）：
@@ -30,7 +35,7 @@ $PY tools/model-blueprint/blueprint.py render /code/yolo26_relu/yolo26x_relu.yam
 ## 在线编辑器
 
 ```bash
-PY=/code/ultralytics/.venv/bin/python
+PY=./.venv/bin/python
 $PY tools/model-blueprint/blueprint.py serve                      # 127.0.0.1:8765，root=仓库根目录
 $PY tools/model-blueprint/blueprint.py serve --port 9000 --root /data/models
 ```

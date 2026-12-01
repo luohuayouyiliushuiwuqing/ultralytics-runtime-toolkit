@@ -8,6 +8,7 @@ blueprint.py serve [--host 127.0.0.1] [--port 8765] [--root DIR] [--imgsz 640]
 """
 
 import argparse
+import importlib
 import json
 import sys
 from pathlib import Path
@@ -15,6 +16,26 @@ from pathlib import Path
 from bplib import model, page, server
 
 DEFAULT_ROOT = Path(__file__).resolve().parents[2]
+
+
+def check_runtime():
+    missing = []
+    for mod in ("torch", "cv2", "yaml"):
+        try:
+            importlib.import_module(mod)
+        except Exception as exc:
+            missing.append(f"{mod}（{type(exc).__name__}）")
+    if not missing:
+        try:
+            from ultralytics import YOLO  # noqa: F401
+        except Exception as exc:
+            missing.append(f"ultralytics（{type(exc).__name__}: {exc}）")
+    if missing:
+        sys.exit(
+            "ERROR: 当前 Python 缺少运行依赖：" + "、".join(missing) + "\n"
+            "请改用已安装 torch/opencv/pyyaml 的 Python 运行，例如：\n"
+            "  ./.venv/bin/python tools/model-blueprint/blueprint.py serve --port 8765"
+        )
 
 
 def cmd_render(args):
@@ -51,6 +72,7 @@ def main():
     p.add_argument("--imgsz", type=int, default=640)
     p.set_defaults(func=cmd_serve)
     args = ap.parse_args()
+    check_runtime()
     args.func(args)
 
 
