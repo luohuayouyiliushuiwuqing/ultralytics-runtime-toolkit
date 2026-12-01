@@ -1,0 +1,599 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Data Tools</title>
+<style>
+:root {
+  --bg: #0b1020;
+  --panel: #121a2e;
+  --panel2: #17213a;
+  --fg: #e7ecf7;
+  --muted: #8d9ab5;
+  --bd: #26324d;
+  --acc: #5b8cff;
+  --acc2: #35d0a5;
+  --warn: #f2b84b;
+  --err: #ff6b81;
+  --radius: 12px;
+  --shadow: 0 10px 30px rgba(0,0,0,.28);
+}
+html[data-theme="light"] {
+  --bg: #f4f6fb;
+  --panel: #ffffff;
+  --panel2: #f7f9ff;
+  --fg: #172033;
+  --muted: #65718c;
+  --bd: #dbe2f0;
+  --acc: #2f6bff;
+  --acc2: #0f9d76;
+  --warn: #b77900;
+  --err: #d92d45;
+  --shadow: 0 10px 30px rgba(30,50,90,.10);
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: 14px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+button, input, select { font: inherit; }
+button { cursor: pointer; }
+.top {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 16px; padding: 14px 20px;
+  border-bottom: 1px solid var(--bd);
+  background: color-mix(in srgb, var(--panel) 92%, transparent);
+  position: sticky; top: 0; z-index: 20;
+  backdrop-filter: blur(12px);
+}
+.brand { display: flex; align-items: center; gap: 12px; }
+.logo {
+  width: 38px; height: 38px; border-radius: 11px;
+  background: linear-gradient(135deg, var(--acc), var(--acc2));
+  color: #fff; display: grid; place-items: center; font-weight: 800; letter-spacing: .5px;
+}
+.brand h1 { font-size: 17px; margin: 0; letter-spacing: .2px; }
+.brand p { margin: 1px 0 0; color: var(--muted); font-size: 12px; }
+.top-actions { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--acc2); box-shadow: 0 0 10px var(--acc2); }
+.dot.bad { background: var(--err); box-shadow: 0 0 10px var(--err); }
+.layout {
+  display: grid; grid-template-columns: 230px minmax(0, 1fr);
+  gap: 16px; padding: 16px; max-width: 1500px; margin: 0 auto;
+}
+.sidebar {
+  position: sticky; top: 82px; align-self: start; max-height: calc(100vh - 100px);
+  overflow: auto; border: 1px solid var(--bd); border-radius: var(--radius);
+  background: var(--panel); padding: 12px;
+}
+.side-title { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .12em; padding: 2px 6px 8px; }
+.group { margin-bottom: 12px; }
+.group-title { font-size: 11px; color: var(--muted); padding: 6px; }
+.op {
+  width: 100%; text-align: left; border: 1px solid transparent; background: transparent;
+  color: var(--fg); padding: 7px 9px; border-radius: 8px; margin: 1px 0;
+}
+.op:hover { background: var(--panel2); }
+.op.active { background: color-mix(in srgb, var(--acc) 18%, transparent); border-color: color-mix(in srgb, var(--acc) 55%, transparent); color: var(--fg); }
+main { min-width: 0; display: flex; flex-direction: column; gap: 16px; }
+.panel {
+  border: 1px solid var(--bd); border-radius: var(--radius); background: var(--panel);
+  box-shadow: var(--shadow); padding: 16px;
+}
+.panel.hidden { display: none; }
+.panel-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.panel-head h2 { font-size: 15px; margin: 0; }
+.muted { color: var(--muted); font-size: 12px; }
+.row { display: flex; align-items: end; gap: 8px; flex-wrap: wrap; }
+.row label { flex: 1 1 240px; display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--muted); }
+input, select {
+  width: 100%; background: var(--bg); color: var(--fg); border: 1px solid var(--bd);
+  border-radius: 8px; padding: 7px 9px; outline: none;
+}
+input:focus, select:focus { border-color: var(--acc); box-shadow: 0 0 0 3px color-mix(in srgb, var(--acc) 20%, transparent); }
+.primary, .ghost {
+  border-radius: 8px; padding: 8px 13px; border: 1px solid var(--bd);
+  background: var(--panel2); color: var(--fg); height: 36px;
+}
+.primary { background: var(--acc); border-color: var(--acc); color: #fff; font-weight: 600; }
+.primary:disabled { opacity: .45; cursor: not-allowed; }
+.ghost:hover { border-color: var(--acc); }
+.form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.field label { display: block; font-size: 11px; color: var(--muted); margin-bottom: 4px; }
+.field .req { color: var(--warn); }
+.field .help { margin-top: 4px; font-size: 11px; color: var(--muted); }
+.path-field { display: flex; gap: 6px; }
+.path-field button { height: 35px; padding: 0 10px; }
+.check { display: flex; align-items: center; gap: 8px; height: 36px; padding-top: 16px; }
+.check input { width: 16px; height: 16px; }
+.form-actions { display: flex; align-items: center; gap: 12px; margin-top: 14px; }
+.badge {
+  display: inline-flex; align-items: center; gap: 6px; border-radius: 999px;
+  padding: 3px 9px; background: var(--panel2); border: 1px solid var(--bd); color: var(--muted); font-size: 11px;
+}
+.badge.running { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 55%, var(--bd)); }
+.badge.done { color: var(--acc2); border-color: color-mix(in srgb, var(--acc2) 55%, var(--bd)); }
+.badge.error { color: var(--err); border-color: color-mix(in srgb, var(--err) 55%, var(--bd)); }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; margin-bottom: 14px; }
+.card { background: var(--panel2); border: 1px solid var(--bd); border-radius: 10px; padding: 11px 12px; }
+.card b { display: block; font-size: 20px; line-height: 1.2; }
+.card span { color: var(--muted); font-size: 11px; }
+.class-list { display: flex; flex-direction: column; gap: 6px; margin: 12px 0; }
+.class-row { display: grid; grid-template-columns: 110px minmax(0,1fr) 60px; align-items: center; gap: 9px; font-size: 12px; }
+.bar { height: 8px; border-radius: 999px; background: var(--panel2); overflow: hidden; }
+.bar > i { display: block; height: 100%; background: linear-gradient(90deg, var(--acc), var(--acc2)); }
+.thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px; margin-top: 10px; }
+.thumb { border: 1px solid var(--bd); border-radius: 9px; overflow: hidden; background: var(--panel2); color: var(--fg); text-decoration: none; }
+.thumb img { width: 100%; height: 96px; object-fit: cover; display: block; background: #000; }
+.thumb span { display: block; padding: 6px 8px; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.filelist { display: flex; flex-direction: column; gap: 4px; max-height: 230px; overflow: auto; margin-top: 10px; }
+.filelist a { color: var(--fg); text-decoration: none; font-size: 12px; border: 1px solid var(--bd); border-radius: 7px; padding: 6px 8px; background: var(--panel2); }
+.filelist a:hover { border-color: var(--acc); }
+pre {
+  background: #070b15; color: #c8d4ee; border: 1px solid var(--bd); border-radius: 9px;
+  padding: 11px; max-height: 320px; overflow: auto; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+html[data-theme="light"] pre { background: #101827; color: #dbe6ff; }
+details { margin-top: 12px; }
+summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+.modal { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: grid; place-items: center; z-index: 50; padding: 18px; }
+.modal.hidden { display: none; }
+.modal-card { width: min(760px, 100%); background: var(--panel); border: 1px solid var(--bd); border-radius: 14px; box-shadow: var(--shadow); padding: 14px; }
+.modal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.modal-head h3 { margin: 0; font-size: 15px; }
+.dir-list { margin-top: 10px; max-height: 380px; overflow: auto; display: flex; flex-direction: column; gap: 4px; }
+.dir-item { text-align: left; border: 1px solid var(--bd); background: var(--panel2); color: var(--fg); padding: 8px 10px; border-radius: 8px; }
+.dir-item:hover { border-color: var(--acc); }
+.modal-foot { display: flex; justify-content: flex-end; margin-top: 12px; }
+.err { color: var(--err); white-space: pre-wrap; }
+@media (max-width: 900px) {
+  .layout { grid-template-columns: 1fr; }
+  .sidebar { position: static; max-height: none; }
+  #ops { display: flex; gap: 6px; overflow-x: auto; }
+  .group { min-width: 170px; }
+}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <div class="logo">DT</div>
+    <div><h1>Data Tools</h1><p>数据集扫描 · 清洗 · 增强 · 可视化</p></div>
+  </div>
+  <div class="top-actions">
+    <span id="server-dot" class="dot"></span>
+    <span id="server-text">本地服务</span>
+    <button id="theme" class="ghost">切换主题</button>
+  </div>
+</header>
+
+<div class="layout">
+  <aside class="sidebar">
+    <div class="side-title">处理操作</div>
+    <div id="ops"></div>
+  </aside>
+
+  <main>
+    <section class="panel">
+      <div class="panel-head">
+        <h2>数据集</h2>
+        <span class="muted">先填 images / labels，扫描后可直接预览</span>
+      </div>
+      <div class="row">
+        <label>图像目录
+          <input id="global-images" placeholder="/data/dataset/images">
+        </label>
+        <button class="ghost" id="browse-images">浏览</button>
+        <label>标签目录
+          <input id="global-labels" placeholder="/data/dataset/labels">
+        </label>
+        <button class="ghost" id="browse-labels">浏览</button>
+        <button class="primary" id="scan">扫描</button>
+      </div>
+    </section>
+
+    <section id="stats" class="panel hidden"></section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2 id="op-title">选择操作</h2>
+        <span id="op-desc" class="muted"></span>
+      </div>
+      <form id="op-form" class="form-grid" onsubmit="return false"></form>
+      <div class="form-actions">
+        <button id="run" class="primary" type="button" disabled>运行</button>
+        <span id="run-hint" class="muted"></span>
+      </div>
+    </section>
+
+    <section id="result" class="panel hidden">
+      <div class="panel-head">
+        <h2>结果</h2>
+        <span id="job-status" class="badge">等待</span>
+      </div>
+      <div id="result-body"></div>
+      <details open>
+        <summary>运行日志</summary>
+        <pre id="log"></pre>
+      </details>
+    </section>
+  </main>
+</div>
+
+<div id="modal" class="modal hidden">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h3>选择目录</h3>
+      <button id="modal-close" class="ghost">关闭</button>
+    </div>
+    <div class="row">
+      <label>路径
+        <input id="modal-path">
+      </label>
+      <button id="modal-go" class="ghost">跳转</button>
+      <button id="modal-up" class="ghost">上一级</button>
+    </div>
+    <div id="modal-list" class="dir-list"></div>
+    <div class="modal-foot">
+      <button id="modal-select" class="primary">选择当前目录</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const state = { ops: [], current: null, jobId: null, browseTarget: null, browsePath: "", images: "", labels: "" };
+
+function esc(value) {
+  return String(value == null ? "" : value)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+
+function setStatus(text, kind) {
+  const el = $("job-status");
+  el.textContent = text || "等待";
+  el.className = "badge" + (kind ? " " + kind : "");
+}
+
+function savePaths() {
+  localStorage.setItem("dt-images", state.images || "");
+  localStorage.setItem("dt-labels", state.labels || "");
+}
+
+function restorePaths() {
+  state.images = localStorage.getItem("dt-images") || "";
+  state.labels = localStorage.getItem("dt-labels") || "";
+  $("global-images").value = state.images;
+  $("global-labels").value = state.labels;
+}
+
+async function loadOperations() {
+  const res = await fetch("/api/operations");
+  if (!res.ok) throw new Error("无法加载操作列表");
+  const data = await res.json();
+  state.ops = data.operations || [];
+  renderSidebar();
+  selectOp("scan");
+}
+
+function renderSidebar() {
+  const groups = {};
+  state.ops.forEach((op) => {
+    if (!groups[op.group]) groups[op.group] = [];
+    groups[op.group].push(op);
+  });
+  let html = "";
+  Object.keys(groups).forEach((group) => {
+    html += '<div class="group"><div class="group-title">' + esc(group) + "</div>";
+    groups[group].forEach((op) => {
+      html += '<button class="op" data-id="' + esc(op.id) + '">' + esc(op.label) + "</button>";
+    });
+    html += "</div>";
+  });
+  $("ops").innerHTML = html;
+  $("ops").querySelectorAll(".op").forEach((btn) => {
+    btn.addEventListener("click", () => selectOp(btn.dataset.id));
+  });
+}
+
+function fieldDefault(field) {
+  if (field.name === "images" && state.images) return state.images;
+  if (field.name === "labels" && state.labels) return state.labels;
+  return field.default == null ? "" : field.default;
+}
+
+function renderForm(op) {
+  let html = "";
+  op.fields.forEach((f) => {
+    const value = fieldDefault(f);
+    const name = 'name="' + esc(f.name) + '"';
+    html += '<div class="field"><label>' + esc(f.label);
+    if (f.required) html += ' <span class="req">*</span>';
+    html += "</label>";
+    if (f.type === "bool") {
+      html += '<div class="check"><input type="checkbox" ' + name + (value ? " checked" : "") + '><span class="muted">启用</span></div>';
+    } else if (f.type === "select") {
+      html += "<select " + name + ">";
+      (f.options || []).forEach((opt) => {
+        const v = typeof opt === "string" ? opt : opt.value;
+        const t = typeof opt === "string" ? opt : opt.label;
+        html += '<option value="' + esc(v) + '"' + (String(v) === String(value) ? " selected" : "") + ">" + esc(t) + "</option>";
+      });
+      html += "</select>";
+    } else if (f.type === "path") {
+      html += '<div class="path-field"><input ' + name + ' value="' + esc(value) + '" placeholder="/path/to/folder"><button type="button" class="ghost browse" data-field="' + esc(f.name) + '">浏览</button></div>';
+    } else if (f.type === "int" || f.type === "float") {
+      html += '<input ' + name + ' type="number" step="' + (f.type === "int" ? "1" : "any") + '" value="' + esc(value) + '">';
+    } else {
+      html += '<input ' + name + ' value="' + esc(value) + '">';
+    }
+    if (f.help) html += '<div class="help">' + esc(f.help) + "</div>";
+    html += "</div>";
+  });
+  $("op-form").innerHTML = html;
+  $("op-form").querySelectorAll(".browse").forEach((btn) => {
+    btn.addEventListener("click", () => openBrowser(btn.dataset.field));
+  });
+}
+
+function selectOp(id) {
+  const op = state.ops.find((item) => item.id === id);
+  if (!op) return;
+  state.current = op;
+  document.querySelectorAll(".op").forEach((btn) => btn.classList.toggle("active", btn.dataset.id === id));
+  $("op-title").textContent = op.label;
+  $("op-desc").textContent = op.description || "";
+  renderForm(op);
+  $("run").disabled = false;
+  $("run-hint").textContent = "";
+}
+
+function collectArgs() {
+  const args = {};
+  if (!state.current) return args;
+  state.current.fields.forEach((f) => {
+    const input = document.querySelector('[name="' + f.name + '"]');
+    if (!input) return;
+    if (f.type === "bool") args[f.name] = input.checked;
+    else if (f.type === "int") args[f.name] = input.value === "" ? null : parseInt(input.value, 10);
+    else if (f.type === "float") args[f.name] = input.value === "" ? null : parseFloat(input.value);
+    else args[f.name] = input.value;
+  });
+  return args;
+}
+
+async function runCurrent() {
+  if (!state.current) return;
+  const args = collectArgs();
+  if (state.current.id === "scan") {
+    state.images = args.images || "";
+    state.labels = args.labels || "";
+    $("global-images").value = state.images;
+    $("global-labels").value = state.labels;
+    savePaths();
+  }
+  $("result").classList.remove("hidden");
+  $("result-body").innerHTML = "";
+  $("log").textContent = "";
+  setStatus("排队中", "running");
+  $("run").disabled = true;
+  $("run-hint").textContent = "任务运行中，请稍候";
+  try {
+    const res = await fetch("/api/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ op: state.current.id, args: args })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "启动任务失败");
+    state.jobId = data.job.id;
+    pollJob(state.jobId);
+  } catch (err) {
+    setStatus("失败", "error");
+    $("result-body").innerHTML = '<div class="err">' + esc(err.message) + "</div>";
+    $("run").disabled = false;
+    $("run-hint").textContent = "";
+  }
+}
+
+async function pollJob(id) {
+  try {
+    const res = await fetch("/api/jobs/" + encodeURIComponent(id));
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "读取任务失败");
+    const job = data.job;
+    renderJob(job);
+    if (job.status === "running" || job.status === "queued") {
+      setTimeout(() => pollJob(id), 700);
+    } else {
+      $("run").disabled = false;
+      $("run-hint").textContent = "";
+    }
+  } catch (err) {
+    setStatus("失败", "error");
+    $("result-body").innerHTML = '<div class="err">' + esc(err.message) + "</div>";
+    $("run").disabled = false;
+  }
+}
+
+function renderJob(job) {
+  setStatus(job.status === "done" ? "完成" : job.status === "error" ? "失败" : job.status === "running" ? "运行中" : "排队中", job.status);
+  $("log").textContent = (job.log || []).join("\n");
+  $("log").scrollTop = $("log").scrollHeight;
+  if (job.error) {
+    $("result-body").innerHTML = '<div class="err">' + esc(job.error) + "</div>";
+    return;
+  }
+  if (!job.result) return;
+  renderResult(job.result);
+}
+
+function renderResult(result) {
+  let html = "";
+  if (result.message) html += '<p class="muted">' + esc(result.message) + "</p>";
+  if (result.stats) html += renderStats(result.stats);
+  if (result.preview && result.preview.length) {
+    html += '<h3>图片预览</h3>' + renderThumbs(result.preview, true);
+  }
+  if (result.outputs && result.outputs.length) {
+    const images = result.outputs.filter((item) => item.image);
+    const others = result.outputs.filter((item) => !item.image);
+    if (images.length) html += '<h3>输出预览</h3>' + renderThumbs(images, false);
+    if (others.length) html += '<h3>文件</h3>' + renderFiles(others);
+  }
+  $("result-body").innerHTML = html || '<p class="muted">任务完成，没有可显示的产物。</p>';
+}
+
+function renderStats(stats) {
+  const cards = [
+    ["图片", stats.images],
+    ["标签", stats.labels],
+    ["无标签", stats.missing_labels],
+    ["空标签", stats.empty_labels],
+    ["目标框", stats.boxes]
+  ];
+  let html = '<div class="cards">';
+  cards.forEach(([label, value]) => {
+    html += '<div class="card"><b>' + esc(value == null ? 0 : value) + "</b><span>" + esc(label) + "</span></div>";
+  });
+  html += "</div>";
+  const classes = stats.classes || [];
+  if (classes.length) {
+    const max = Math.max.apply(null, classes.map((item) => item.count || 0).concat([1]));
+    html += '<h3>类别分布</h3><div class="class-list">';
+    classes.forEach((item) => {
+      const width = Math.max(2, Math.round((item.count || 0) / max * 100));
+      const name = item.name ? item.id + " · " + item.name : item.id;
+      html += '<div class="class-row"><span>' + esc(name) + '</span><div class="bar"><i style="width:' + width + '%"></i></div><span>' + esc(item.count) + "</span></div>";
+    });
+    html += "</div>";
+  }
+  return html;
+}
+
+function renderThumbs(items, withBoxes) {
+  let html = '<div class="thumbs">';
+  items.forEach((item) => {
+    const caption = withBoxes && item.boxes != null ? item.name + " · " + item.boxes + " 框" : item.name;
+    html += '<a class="thumb" href="' + esc(item.url) + '" target="_blank" rel="noreferrer">' +
+      '<img src="' + esc(item.url) + '" loading="lazy" alt="">' +
+      "<span>" + esc(caption) + "</span></a>";
+  });
+  return html + "</div>";
+}
+
+function renderFiles(items) {
+  let html = '<div class="filelist">';
+  items.slice(0, 60).forEach((item) => {
+    html += '<a href="' + esc(item.url) + '" target="_blank" rel="noreferrer">' + esc(item.name) +
+      ' <span class="muted">' + esc(formatSize(item.size)) + "</span></a>";
+  });
+  return html + "</div>";
+}
+
+function formatSize(size) {
+  if (size == null) return "";
+  if (size < 1024) return size + " B";
+  if (size < 1024 * 1024) return (size / 1024).toFixed(1) + " KB";
+  return (size / 1024 / 1024).toFixed(1) + " MB";
+}
+
+function openBrowser(target) {
+  state.browseTarget = target;
+  let start = "";
+  if (target === "global-images") start = $("global-images").value;
+  else if (target === "global-labels") start = $("global-labels").value;
+  else {
+    const input = document.querySelector('[name="' + target + '"]');
+    start = input ? input.value : "";
+  }
+  $("modal").classList.remove("hidden");
+  loadBrowse(start || state.images || "/");
+}
+
+async function loadBrowse(path) {
+  $("modal-list").innerHTML = '<div class="muted">加载中...</div>';
+  try {
+    const res = await fetch("/api/browse?path=" + encodeURIComponent(path || ""));
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "无法读取目录");
+    state.browsePath = data.path;
+    $("modal-path").value = data.path;
+    let html = "";
+    if (data.parent) html += '<button class="dir-item" data-path="' + esc(data.parent) + '">⬑ 上一级</button>';
+    (data.dirs || []).forEach((dir) => {
+      html += '<button class="dir-item" data-path="' + esc(dir.path) + '">📁 ' + esc(dir.name) + "</button>";
+    });
+    html += '<div class="muted" style="padding:8px 4px">当前目录：' + esc(data.images) + " 张图片，" + esc(data.labels) + " 个 txt</div>";
+    $("modal-list").innerHTML = html;
+    $("modal-list").querySelectorAll(".dir-item").forEach((btn) => {
+      btn.addEventListener("click", () => loadBrowse(btn.dataset.path));
+    });
+  } catch (err) {
+    $("modal-list").innerHTML = '<div class="err">' + esc(err.message) + "</div>";
+  }
+}
+
+function chooseBrowsePath() {
+  const target = state.browseTarget;
+  const path = state.browsePath;
+  if (!target || !path) return;
+  if (target === "global-images") {
+    $("global-images").value = path;
+    state.images = path;
+  } else if (target === "global-labels") {
+    $("global-labels").value = path;
+    state.labels = path;
+  } else {
+    const input = document.querySelector('[name="' + target + '"]');
+    if (input) input.value = path;
+  }
+  savePaths();
+  $("modal").classList.add("hidden");
+}
+
+function initEvents() {
+  $("run").addEventListener("click", runCurrent);
+  $("scan").addEventListener("click", () => {
+    state.images = $("global-images").value.trim();
+    state.labels = $("global-labels").value.trim();
+    savePaths();
+    selectOp("scan");
+    runCurrent();
+  });
+  $("browse-images").addEventListener("click", () => openBrowser("global-images"));
+  $("browse-labels").addEventListener("click", () => openBrowser("global-labels"));
+  $("modal-close").addEventListener("click", () => $("modal").classList.add("hidden"));
+  $("modal-select").addEventListener("click", chooseBrowsePath);
+  $("modal-go").addEventListener("click", () => loadBrowse($("modal-path").value));
+  $("modal-up").addEventListener("click", () => loadBrowse(state.browsePath ? state.browsePath + "/.." : "/"));
+  $("theme").addEventListener("click", () => {
+    const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+    document.documentElement.dataset.theme = next;
+    localStorage.setItem("dt-theme", next);
+  });
+}
+
+async function init() {
+  document.documentElement.dataset.theme = localStorage.getItem("dt-theme") || "dark";
+  restorePaths();
+  initEvents();
+  try {
+    await loadOperations();
+    $("server-dot").classList.remove("bad");
+    $("server-text").textContent = "本地服务已连接";
+  } catch (err) {
+    $("server-dot").classList.add("bad");
+    $("server-text").textContent = "服务连接失败";
+    $("ops").innerHTML = '<div class="err">' + esc(err.message) + "</div>";
+  }
+}
+
+init();
+</script>
+</body>
+</html>

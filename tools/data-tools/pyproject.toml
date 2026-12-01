@@ -1,0 +1,5 @@
+[build-system]
+# 指定构建所需的工具和版本（需符合PEP 660的setuptools版本）
+requires = ["setuptools>=64", "wheel"]
+# 指定构建后端为setuptools
+build-backend = "setuptools.build_meta"
