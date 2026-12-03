@@ -10,6 +10,7 @@
 <div id="app">
   <div id="bar">
     <span class="name" id="fname"></span>
+    <span class="chip path" id="srcpath" style="display:none"></span>
     <span class="chip" id="chips"></span>
     <label class="chip" style="display:flex;align-items:center;gap:5px"><input id="detail" type="checkbox">详情</label>
     <label class="chip" style="display:flex;align-items:center;gap:5px">激活
@@ -23,6 +24,7 @@
     </label>
     <span class="chip online" id="busy" style="display:none">重算中…</span>
     <span class="spacer"></span>
+    <button id="load" class="online">载入</button>
     <button id="fit">适应窗口</button>
     <button id="zoomin">＋</button>
     <button id="zoomout">－</button>
@@ -49,6 +51,8 @@
   </div>
   <div id="foot"><span id="status">就绪</span><span class="spacer"></span><span id="dirty"></span></div>
 </div>
+<input id="pick" type="file" accept=".yaml,.yml" style="display:none">
+<div id="dropmask">松开以导入模型 YAML</div>
 <script>__BP_JS__</script>
 </body>
 </html>

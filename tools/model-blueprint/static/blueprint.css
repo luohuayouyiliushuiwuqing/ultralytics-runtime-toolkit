@@ -15,6 +15,9 @@
   #bar { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--bp-bd); flex-wrap: wrap; }
   #bar .name { font-weight: 600; margin-right: 4px; }
   .chip { border: 1px solid var(--bp-bd); border-radius: 999px; padding: 1px 8px; color: var(--bp-mut); font-size: 11px; white-space: nowrap; }
+  .chip.path { max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+  #dropmask { position: fixed; inset: 0; z-index: 2000; display: none; align-items: center; justify-content: center; background: rgba(15,23,42,.28); border: 3px dashed var(--bp-acc); color: var(--bp-fg); font-size: 16px; font-weight: 600; pointer-events: none; }
+  #dropmask.show { display: flex; }
   .spacer { flex: 1; }
   button { font: inherit; font-size: 12px; color: var(--bp-fg); background: var(--bp-card); border: 1px solid var(--bp-bd); border-radius: 6px; padding: 3px 9px; cursor: pointer; }
   button:hover { border-color: var(--bp-acc); }

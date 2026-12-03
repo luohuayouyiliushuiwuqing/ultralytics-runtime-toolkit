@@ -3,6 +3,7 @@
 import html
 import json
 import os
+import re
 import shutil
 import sys
 import threading
@@ -14,6 +15,20 @@ from pathlib import Path
 from . import MAX_BODY, SKIP_DIRS, YAML_SUFFIXES
 from .model import build_from_yaml_text, clamp_imgsz, collect, expand_module
 from .page import render
+
+UPLOAD_DIR = ".bp-uploads"
+
+
+def upload_dir(root):
+    path = root / UPLOAD_DIR
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def safe_upload_name(raw):
+    name = Path(urllib.parse.unquote(raw or "")).name
+    name = re.sub(r"[^\w.\- ]+", "_", name, flags=re.UNICODE).strip(" .")
+    return name[:120]
 
 
 def resolve_under_root(root, rel, must_exist=True):
@@ -69,9 +84,28 @@ def list_models(root):
     return models
 
 
-def model_index_html(root, imgsz):
-    models = list_models(root)
-    rows = "\n".join(
+def list_uploads(root):
+    path = root / UPLOAD_DIR
+    if not path.is_dir():
+        return []
+    models = []
+    for item in path.glob("*"):
+        if item.suffix.lower() not in YAML_SUFFIXES or not item.is_file() or not is_model_yaml(item):
+            continue
+        st = item.stat()
+        models.append(
+            {
+                "rel": f"{UPLOAD_DIR}/{item.name}",
+                "size": st.st_size,
+                "mtime": datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M"),
+            }
+        )
+    models.sort(key=lambda m: m["mtime"], reverse=True)
+    return models
+
+
+def model_rows(models, empty):
+    return "\n".join(
         '<li><a href="/edit?path={}">{}</a><span>{} KB · {}</span></li>'.format(
             urllib.parse.quote(m["rel"]),
             html.escape(m["rel"]),
@@ -79,7 +113,16 @@ def model_index_html(root, imgsz):
             m["mtime"],
         )
         for m in models
-    ) or '<li class="empty">root 下没有找到模型 YAML（需含 backbone: 或 head:）</li>'
+    ) or f'<li class="empty">{empty}</li>'
+
+
+def model_index_html(root, imgsz):
+    models = list_models(root)
+    uploads = list_uploads(root)
+    rows = model_rows(models, "root 下没有找到模型 YAML（需含 backbone: 或 head:）")
+    upload_rows = (
+        f'<h2>已导入</h2><div class="card"><ul>{model_rows(uploads, "")}</ul></div>\n' if uploads else ""
+    )
     head = """<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><title>YOLO 蓝图 · 模型列表</title>
 <style>
@@ -87,10 +130,11 @@ def model_index_html(root, imgsz):
 * { box-sizing: border-box; }
 body { margin: 0; padding: 24px 28px; font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; background: #fff; color: #16181d; }
 h1 { font-size: 16px; margin: 0 0 4px; }
+h2 { font-size: 13px; margin: 18px 0 8px; color: #374151; }
 p.sub { margin: 0 0 14px; color: #6b7280; font-size: 12px; }
 code { background: #f3f4f6; padding: 1px 5px; border-radius: 4px; }
-input { width: 100%; max-width: 420px; margin: 0 0 12px; padding: 6px 9px; font: inherit; font-size: 13px; border: 1px solid #d5d9e0; border-radius: 7px; background: transparent; color: inherit; }
-input:focus { outline: 1px solid #2563eb; border-color: #2563eb; }
+input.filter { width: 100%; max-width: 420px; margin: 0 0 12px; padding: 6px 9px; font: inherit; font-size: 13px; border: 1px solid #d5d9e0; border-radius: 7px; background: transparent; color: inherit; }
+input.filter:focus { outline: 1px solid #2563eb; border-color: #2563eb; }
 .card { border: 1px solid #e5e7eb; border-radius: 10px; overflow: hidden; }
 ul { list-style: none; margin: 0; padding: 0; max-height: calc(100vh - 230px); overflow: auto; }
 li { display: flex; justify-content: space-between; gap: 16px; padding: 9px 14px; border-bottom: 1px solid #eef0f3; }
@@ -100,6 +144,12 @@ li span { color: #6b7280; font-size: 12px; white-space: nowrap; }
 li.empty { justify-content: center; color: #6b7280; }
 a { color: #2563eb; text-decoration: none; }
 a:hover { text-decoration: underline; }
+.drop { border: 2px dashed #cbd5e1; border-radius: 12px; padding: 24px; text-align: center; cursor: pointer; margin: 0 0 10px; background: #fafbfc; }
+.drop.over { border-color: #2563eb; background: #eff6ff; }
+.drop b { display: block; font-size: 14px; font-weight: 600; }
+.drop span { color: #6b7280; font-size: 12px; }
+#msg { min-height: 18px; margin: 0 0 10px; color: #6b7280; font-size: 12px; }
+#msg.err { color: #dc2626; }
 @media (prefers-color-scheme: dark) {
   body { background: #0f1115; color: #e5e7eb; }
   code { background: #1b1f2a; }
@@ -108,16 +158,60 @@ a:hover { text-decoration: underline; }
   li:nth-child(odd) { background: #12151d; }
   li span { color: #9ca3af; }
   a { color: #7aa2ff; }
+  .drop { border-color: #3b4352; background: #12151d; }
+  .drop.over { border-color: #7aa2ff; background: #172033; }
+  .drop span { color: #9ca3af; }
+  h2 { color: #cbd5e1; }
 }
 </style></head><body>
 <h1>YOLO 结构蓝图</h1>
 """
-    sub = (
-        '<p class="sub">root <code>{}</code> · {} 个模型 YAML · 形状按 imgsz={} 计算 · <a href="/">刷新</a></p>\n'
-        '<input id="q" placeholder="过滤路径…">\n<div class="card"><ul id="list">\n{}\n</ul></div>'
-    ).format(html.escape(str(root)), len(models), imgsz, rows)
+    sub = """
+<div class="drop" id="drop"><b>把模型 YAML 拖到这里，或点击选择文件</b>
+<span>浏览器不会提供本地绝对路径；导入后保存为 root/.bp-uploads/ 下的副本</span></div>
+<input id="file" type="file" accept=".yaml,.yml" style="display:none">
+<div id="msg"></div>
+<p class="sub">root <code>{root}</code> · {count} 个模型 YAML · 形状按 imgsz={imgsz} 计算 · <a href="/">刷新</a></p>
+{uploads}
+<input class="filter" id="q" placeholder="过滤路径…">
+<div class="card"><ul id="list">
+{rows}
+</ul></div>
+""".format(
+        root=html.escape(str(root)),
+        count=len(models),
+        imgsz=imgsz,
+        uploads=upload_rows,
+        rows=rows,
+    )
     script = """
 <script>
+const drop = document.getElementById('drop');
+const file = document.getElementById('file');
+const msg = document.getElementById('msg');
+const hasFiles = (e) => Array.from((e.dataTransfer && e.dataTransfer.types) || []).includes('Files');
+let depth = 0;
+drop.addEventListener('click', () => file.click());
+file.addEventListener('change', () => { if (file.files[0]) send(file.files[0]); file.value = ''; });
+window.addEventListener('dragenter', (e) => { if (!hasFiles(e)) return; e.preventDefault(); depth++; drop.classList.add('over'); });
+window.addEventListener('dragover', (e) => { if (!hasFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
+window.addEventListener('dragleave', (e) => { if (!hasFiles(e)) return; depth = Math.max(0, depth - 1); if (!depth) drop.classList.remove('over'); });
+window.addEventListener('drop', (e) => {
+  e.preventDefault(); depth = 0; drop.classList.remove('over');
+  const f = e.dataTransfer.files[0]; if (f) send(f);
+});
+async function send(f) {
+  msg.className = '';
+  const name = f.name.toLowerCase();
+  if (!name.endsWith('.yaml') && !name.endsWith('.yml')) { msg.textContent = '目前仅支持 .yaml / .yml 文件'; msg.className = 'err'; return; }
+  msg.textContent = '正在导入 ' + f.name + ' …';
+  try {
+    const res = await fetch('/api/upload', { method: 'POST', headers: { 'X-Filename': encodeURIComponent(f.name) }, body: f });
+    const j = await res.json();
+    if (!j.ok) { msg.textContent = '导入失败：' + (j.error || res.status); msg.className = 'err'; return; }
+    location.href = '/edit?path=' + encodeURIComponent(j.path);
+  } catch (err) { msg.textContent = '导入失败：' + err; msg.className = 'err'; }
+}
 const q = document.getElementById('q');
 const items = [...document.querySelectorAll('#list li')];
 q.addEventListener('input', () => {
@@ -185,6 +279,9 @@ class BlueprintHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         parts = urllib.parse.urlsplit(self.path)
+        if parts.path == "/api/upload":
+            self._upload()
+            return
         try:
             payload = self._body()
         except (ValueError, json.JSONDecodeError) as exc:
@@ -198,6 +295,40 @@ class BlueprintHandler(BaseHTTPRequestHandler):
             self._save(payload)
         else:
             self._json(404, {"ok": False, "error": "not found"})
+
+    def _upload(self):
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
+        if length <= 0 or length > MAX_BODY:
+            self._json(400, {"ok": False, "error": "文件为空或超过 4 MB"})
+            return
+        name = safe_upload_name(self.headers.get("X-Filename"))
+        if not name or Path(name).suffix.lower() not in YAML_SUFFIXES:
+            self._json(400, {"ok": False, "error": "目前仅支持 .yaml / .yml 文件"})
+            return
+        data = self.rfile.read(length)
+        target = upload_dir(self.server.root) / name
+        stem, suffix = target.stem, target.suffix
+        index = 1
+        while target.exists():
+            target = target.with_name(f"{stem}-{index}{suffix}")
+            index += 1
+        target.write_bytes(data)
+        if not is_model_yaml(target):
+            target.unlink(missing_ok=True)
+            self._json(400, {"ok": False, "error": "不是模型 YAML（需含顶层 backbone: 或 head:）"})
+            return
+        try:
+            with self.server.build_lock:
+                collect(target, self.server.imgsz)
+        except Exception as exc:
+            target.unlink(missing_ok=True)
+            self._json(400, {"ok": False, "error": ("构建失败：%s: %s" % (type(exc).__name__, exc))[-2000:]})
+            return
+        rel = target.relative_to(self.server.root).as_posix()
+        self._json(200, {"ok": True, "path": rel, "name": target.name})
 
     def _recompute(self, payload):
         text = str(payload.get("yaml") or "")

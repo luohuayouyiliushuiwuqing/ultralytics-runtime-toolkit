@@ -140,6 +140,13 @@ function hintText() {
   return '滚轮缩放 · 拖动空白平移 · 拖拽节点移动（双击复位） · 右键节点/空白弹出菜单 · ' + (detailOn ? '节点框内显示详情' : '悬停节点看详情') + ' · 点击节点编辑 · Backbone 左列、FPN/PAN 双列、检测头按尺度对齐';
 }
 $('#fname').textContent = DATA.source.name;
+$('#fname').title = DATA.source.rel || DATA.source.name;
+if (ONLINE && DATA.source.rel) {
+  const sp = $('#srcpath');
+  sp.style.display = '';
+  sp.textContent = DATA.source.rel;
+  sp.title = DATA.source.rel;
+}
 $('#hint').textContent = hintText();
 $('#detail').checked = detailOn;
 $('#detail').addEventListener('change', (e) => {
@@ -154,7 +161,53 @@ $('#act').innerHTML = (ACTS.includes(act) ? ACTS : [act, ...ACTS]).map((a) => `<
 $('#act').value = act;
 $('#act').addEventListener('change', (e) => { act = e.target.value; chips(); invalidate(); });
 function chips() { $('#chips').textContent = `nc=${ncVal == null ? '?' : ncVal} · ${act} · ${nodes.length} layers · ${DATA.params_total.toLocaleString()} params`; }
+async function importFile(file) {
+  const name = file.name.toLowerCase();
+  if (!name.endsWith('.yaml') && !name.endsWith('.yml')) return status('目前仅支持 .yaml / .yml 文件', true);
+  status(`正在导入 ${file.name}…`);
+  try {
+    const res = await fetch('/api/upload', { method: 'POST', headers: { 'X-Filename': encodeURIComponent(file.name) }, body: file });
+    const j = await res.json();
+    if (!j.ok) return status('导入失败：' + shortErr(j.error), true);
+    location.href = '/edit?path=' + encodeURIComponent(j.path);
+  } catch (err) {
+    status('导入失败：' + shortErr(err), true);
+  }
+}
 if (ONLINE) {
+  $('#load').onclick = () => $('#pick').click();
+  $('#pick').addEventListener('change', (e) => {
+    const f = e.target.files[0];
+    if (f) importFile(f);
+    e.target.value = '';
+  });
+  const mask = $('#dropmask');
+  const hasFiles = (e) => Array.from((e.dataTransfer && e.dataTransfer.types) || []).includes('Files');
+  let dragDepth = 0;
+  window.addEventListener('dragenter', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    dragDepth += 1;
+    mask.classList.add('show');
+  });
+  window.addEventListener('dragover', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+  });
+  window.addEventListener('dragleave', (e) => {
+    if (!hasFiles(e)) return;
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (!dragDepth) mask.classList.remove('show');
+  });
+  window.addEventListener('drop', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    dragDepth = 0;
+    mask.classList.remove('show');
+    const f = e.dataTransfer.files[0];
+    if (f) importFile(f);
+  });
   $('#nc').value = ncVal == null ? '' : ncVal;
   $('#imgsz').value = imgsz;
   $('#nc').addEventListener('change', (e) => {
