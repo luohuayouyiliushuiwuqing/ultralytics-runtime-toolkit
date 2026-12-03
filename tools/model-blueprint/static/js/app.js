@@ -137,7 +137,7 @@ window.addEventListener('keydown', (e) => {
 });
 
 function hintText() {
-  return '滚轮缩放 · 拖动空白平移 · 拖拽节点移动（双击复位） · ' + (detailOn ? '节点框内显示详情' : '悬停节点看详情') + ' · 点击节点编辑 · Backbone 左列、FPN/PAN 双列、检测头按尺度对齐';
+  return '滚轮缩放 · 拖动空白平移 · 拖拽节点移动（双击复位） · 右键节点/空白弹出菜单 · ' + (detailOn ? '节点框内显示详情' : '悬停节点看详情') + ' · 点击节点编辑 · Backbone 左列、FPN/PAN 双列、检测头按尺度对齐';
 }
 $('#fname').textContent = DATA.source.name;
 $('#hint').textContent = hintText();

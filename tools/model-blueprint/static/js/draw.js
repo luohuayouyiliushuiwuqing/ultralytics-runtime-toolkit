@@ -186,6 +186,7 @@ function drawArchDetects(g, p) {
       el('text', { x: 8, y: 32, 'font-size': 10.5, fill: 'var(--bp-mut)' }, box).textContent = `${A.labels[k]} · nc=${ncv === undefined ? '?' : ncv}`;
     }
     box.addEventListener('click', (ev) => { ev.stopPropagation(); select(A.last); });
+    box.addEventListener('contextmenu', (ev) => openNodeMenu(ev, A.last));
     box.addEventListener('mouseenter', () => showNodeTip(A.last));
     box.addEventListener('mouseleave', hideNodeTip);
   });
@@ -264,6 +265,7 @@ function drawNode(g, i, p) {
   if (edited) el('circle', { cx: W - 8, cy: 9, r: 3, fill: '#f59e0b' }, node);
   if (expansions[i]) el('text', { x: W + 7, y: 13, 'font-size': 11, fill: 'var(--bp-acc)', 'text-anchor': 'start' }, node).textContent = '⊟';
   node.addEventListener('click', (ev) => { ev.stopPropagation(); select(i); });
+  node.addEventListener('contextmenu', (ev) => openNodeMenu(ev, i));
   node.addEventListener('pointerdown', (ev) => startNodeDrag(ev, i));
   node.addEventListener('dblclick', (ev) => { ev.stopPropagation(); resetNodePos(i); });
   node.addEventListener('mouseenter', () => { if (i !== sel) node.setAttribute('opacity', 0.82); showNodeTip(i); });

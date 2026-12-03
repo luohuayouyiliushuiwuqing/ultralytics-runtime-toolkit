@@ -6,7 +6,7 @@ from pathlib import Path
 BASE = Path(__file__).resolve().parent.parent
 TEMPLATE = BASE / "blueprint_template.html"
 STATIC = BASE / "static"
-JS_FILES = [STATIC / "js" / name for name in ("core.js", "draw.js", "editor.js", "app.js")]
+JS_FILES = [STATIC / "js" / name for name in ("core.js", "draw.js", "editor.js", "menu.js", "app.js")]
 
 
 def render(data):

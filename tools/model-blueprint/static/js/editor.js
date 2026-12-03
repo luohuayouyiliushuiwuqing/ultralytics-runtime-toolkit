@@ -94,12 +94,11 @@ function insertAfter(i) {
 }
 function removeNode(i) {
   if (i === nodes.length - 1) return status('不能删除输出头（Detect）；如要改头请直接编辑其 args', true);
-  const refs = nodes.filter((n, k) => k !== i && inputs(n, k).includes(i));
-  if (refs.length) return status(`第 ${i} 层被 ${refs.map((r) => r.i).join(', ')} 引用，不能删除`, true);
   push();
   nodes.splice(i, 1);
   nodes.forEach((n) => { n.from = n.from.map((f) => (f > i ? f - 1 : f)); });
-  renumber(); invalidate(); select(-1); status('已删除');
+  renumber(); invalidate(); select(-1);
+  status(`已删除节点 #${i}`);
 }
 function renumber() { nodes.forEach((n, k) => { n.i = k; }); }
 function snapshot() { return JSON.stringify({ nodes, sel }); }

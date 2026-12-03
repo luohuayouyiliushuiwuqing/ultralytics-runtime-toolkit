@@ -7,6 +7,24 @@
 - 需要一个装有 `torch`、`opencv-python`、`pyyaml` 的 Python 环境；启动时会检查，缺失会直接给出提示。
 - 工具优先加载仓库内的 `ultralytics/` 子模块源码，无需 `pip install ultralytics`，与模型 YAML 保持同版本。
 
+## 命令
+
+三个子命令共用同一套构建与前向采集逻辑，`MODEL.yaml` 需含顶层 `backbone:` / `head:`。
+
+- **`render MODEL.yaml [-o OUT.html] [--imgsz 640]`**
+  构建一次模型并前向一次，把结构、每层输出形状与参数量固化进单个 HTML 文件。
+  适合离线查看和轻量编辑；编辑后形状不会自动重算，需要重新 `render`，或导出 YAML 后跑 `check`。
+  未指定 `-o` 时输出到当前目录的 `<模型名>.blueprint.html`。
+
+- **`check MODEL.yaml [--imgsz 640]`**
+  校验 YAML 能否构建并成功前向一次，打印 JSON：`layers`、`params`、`activation_counts`、`nc`。
+  用于确认编辑后的结构可构建、参数量符合预期；构建失败会直接报错。
+
+- **`serve [--host 127.0.0.1] [--port 8765] [--root DIR] [--imgsz 640]`**
+  启动本地在线编辑器：首页列出 `--root` 下的模型 YAML；进入后可实时重算形状、展开内部结构、
+  保存 `<文件名>.edited.yaml`（覆盖时自动留 `.bak`）。默认只监听 `127.0.0.1`，
+  `--root` 默认仓库根目录；服务只读写 `--root` 内的 `.yaml/.yml`。
+
 ## 用法
 
 ```bash
@@ -21,11 +39,14 @@ $PY tools/model-blueprint/blueprint.py render ultralytics/ultralytics/cfg/models
   `from` 下方同步显示解析后的绝对层号（如 `-1` → `14`）。
 - **拖拽节点**：按住节点拖动可调整位置，连线、标注与分组框会跟随重排；双击节点复位。
   拖拽只改变画布位置，不写入 YAML；拖动空白处仍是平移画布。
+- **右键菜单**：画布内屏蔽浏览器原生右键菜单。节点上右击可编辑、下方插入、删除、复位位置、
+  展开/收起内部结构；空白处右击可适应窗口、重置视图、取消选择。
 - **节点详情**：简易模式下悬停任意节点（含 Detect）显示浮层，含模块、输入/输出 `H×W×C`
   （Concat/Detect 列出全部输入）、参数量、阶段、`from` 相对值与绝对层号、args；
   右侧面板同样列出输入/输出尺寸。详情模式的这些信息直接写在节点框内。
 - **下方插入**：在选中层后插入一层（默认 `Conv [64,3,1]`，自动把后续引用 +1）。
-- **删除**：被别的层引用时拒绝；输出头（最后一层）不可删/不可在其后插入。
+- **删除**：只删除该节点，不改写其他节点的输入；索引后移仅做必要的数值偏移，
+  相对引用（如 `-1`）会自然接到前一个节点。输出头（最后一层）不可删/不可在其后插入。
 - **激活**：顶栏下拉切换 `nn.ReLU()` / `nn.SiLU()` 等，导出时改的是 YAML 顶部的 `activation:`。
 - **撤销**：`Ctrl+Z`；`Ctrl+Shift+Z` 重做；`Ctrl+S` 导出。
 - **导出 YAML**：未修改的部分逐字节保留（注释、空行、scales 全部原样），只重写被编辑的层。
@@ -90,7 +111,7 @@ $PY tools/model-blueprint/blueprint.py check tools/model-blueprint/out/xxx.edite
 - `bplib/yaml_format.py`：保留头部/注释/尾部原文所需的 YAML 文本解析。
 - `bplib/page.py`：把模板与静态资源拼成单文件 HTML。
 - `bplib/server.py`：模型列表、编辑器页面与重算/展开/保存 API。
-- `static/blueprint.css`、`static/js/{core,draw,editor,app}.js`：前端资源，按序内联；
+- `static/blueprint.css`、`static/js/{core,draw,editor,menu,app}.js`：前端资源，按序内联；
   离线导出的 HTML 仍是单文件。
 - `blueprint_template.html`：只保留页面骨架与 `__BP_CSS__` / `__BP_JS__` / `__MODEL_JSON__` 占位符。
 
