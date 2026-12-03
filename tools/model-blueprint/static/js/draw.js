@@ -186,7 +186,7 @@ function drawArchDetects(g, p) {
       el('text', { x: 8, y: 32, 'font-size': 10.5, fill: 'var(--bp-mut)' }, box).textContent = `${A.labels[k]} · nc=${ncv === undefined ? '?' : ncv}`;
     }
     box.addEventListener('click', (ev) => { ev.stopPropagation(); select(A.last); });
-    box.addEventListener('contextmenu', (ev) => openNodeMenu(ev, A.last));
+    box.addEventListener('contextmenu', (ev) => openDetectMenu(ev, a, A.labels[k]));
     box.addEventListener('mouseenter', () => showNodeTip(A.last));
     box.addEventListener('mouseleave', hideNodeTip);
   });

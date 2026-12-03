@@ -56,6 +56,29 @@ function openNodeMenu(e, i) {
   if (ONLINE) items.push({ label: expansions[i] ? '收起内部结构' : '展开内部结构', run: () => toggleExpand(i) });
   showCtxMenu(e.clientX, e.clientY, `#${i} · ${nodes[i].module}`, items);
 }
+function openDetectMenu(e, anchor, label) {
+  e.preventDefault();
+  e.stopPropagation();
+  hideNodeTip();
+  const last = nodes.length - 1;
+  select(last);
+  const count = inputs(nodes[last], last).length;
+  const items = [
+    { label: '编辑输出头', run: () => select(last) },
+    { label: `删除 ${label} 头`, disabled: count <= 1, run: () => removeHeadScale(anchor, label) },
+  ];
+  if (ONLINE) items.push({ label: expansions[last] ? '收起内部结构' : '展开内部结构', run: () => toggleExpand(last) });
+  showCtxMenu(e.clientX, e.clientY, `${nodes[last].module} · ${label}`, items);
+}
+function removeHeadScale(anchor, label) {
+  const last = nodes.length - 1;
+  const head = nodes[last];
+  if (inputs(head, last).length <= 1) return status('至少保留一个检测尺度', true);
+  push();
+  head.from = head.from.filter((f) => (f < 0 ? last + f : f) !== anchor);
+  invalidate(); select(last);
+  status(`已删除 ${label} 头（输入节点 #${anchor}）`);
+}
 document.addEventListener('pointerdown', (e) => {
   if (ctxOpen && !ctxmenu.contains(e.target)) hideCtxMenu();
 }, true);
