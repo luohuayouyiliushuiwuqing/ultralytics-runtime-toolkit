@@ -188,6 +188,7 @@ def build_from_yaml_text(text, name, imgsz):
 def expand_module(text, name, imgsz, index, max_depth=3):
     """Return the child-module tree of model.model[index] with per-child params and output shapes."""
     import torch
+    from torch import nn
 
     model = model_from_text(text, name)
     if not 0 <= index < len(model.model):
@@ -202,12 +203,157 @@ def expand_module(text, name, imgsz, index, max_depth=3):
         handles.append(
             sub.register_forward_hook(lambda mod, inp, out, key=sub_name: outs.__setitem__(key, _shape(out)))
         )
+
+    containers = (nn.ModuleList, nn.Sequential, nn.ModuleDict)
+
+    def iter_tensors(value):
+        if isinstance(value, torch.Tensor):
+            yield value
+        elif isinstance(value, (list, tuple)):
+            for item in value:
+                yield from iter_tensors(item)
+
+    skip_types = (nn.SiLU, nn.ReLU, nn.ReLU6, nn.LeakyReLU, nn.GELU, nn.Sigmoid, nn.Tanh, nn.Hardswish, nn.Identity)
+    targets = []
+
+    def collect(mod, prefix, depth, nested):
+        for cname, child in mod.named_children():
+            path = f"{prefix}.{cname}" if prefix else cname
+            if cname == "act" or isinstance(child, skip_types):
+                continue
+            if isinstance(child, containers):
+                collect(child, path, depth + 1, True)
+            elif depth == 0 or nested:
+                targets.append((path, child))
+
+    collect(parent, "", 0, False)
+
+    pending, calls, records = {}, {}, []
+    parent_in, parent_out, seen_store = [], {}, {}
+    alive = []
+
+    def note(tensor):
+        alive.append(tensor)
+        tid = id(tensor)
+        try:
+            seen_store[tid] = tensor.untyped_storage().data_ptr()
+        except Exception:
+            seen_store[tid] = None
+        return tid
+
+    def pre(mod, args):
+        pending.setdefault(id(mod), []).append([note(tensor) for arg in args for tensor in iter_tensors(arg)])
+
+    def post(mod, args, out, path):
+        stack = pending.get(id(mod)) or []
+        ins = stack.pop() if stack else []
+        calls[id(mod)] = calls.get(id(mod), 0) + 1
+        act = getattr(mod, "act", None)
+        parts = [part for part in path.split(".") if not part.isdigit()]
+        records.append(
+            {
+                "path": path,
+                "name": parts[-1] if parts else path,
+                "call": calls[id(mod)],
+                "type": type(mod).__name__,
+                "act": type(act).__name__ if act is not None else None,
+                "params": int(sum(p.numel() for p in mod.parameters())),
+                "ins": ins,
+                "out": out if isinstance(out, torch.Tensor) else None,
+                "shape": _shape(out),
+            }
+        )
+
+    for path, mod in targets:
+        handles.append(mod.register_forward_pre_hook(pre))
+        handles.append(mod.register_forward_hook(lambda m, a, o, p=path: post(m, a, o, p)))
+
+    def parent_pre(mod, args):
+        for tensor in (t for arg in args for t in iter_tensors(arg)):
+            parent_in.append(note(tensor))
+
+    def parent_post(mod, args, out):
+        parent_out["t"] = out if isinstance(out, torch.Tensor) else None
+        parent_out["shape"] = _shape(out)
+
+    handles.append(parent.register_forward_pre_hook(parent_pre))
+    handles.append(parent.register_forward_hook(parent_post))
+
+    cat_map = {}
+    orig_cat = torch.cat
+
+    def cat_rec(tensors, *args, **kwargs):
+        result = orig_cat(tensors, *args, **kwargs)
+        if isinstance(result, torch.Tensor):
+            alive.append(result)
+            cat_map[id(result)] = [note(t) for t in tensors if isinstance(t, torch.Tensor)]
+        return result
+
+    torch.cat = cat_rec
+    parent.export = True  # CPU SPPF takes a functional pooling shortcut; force the module path for tracing
     try:
         with torch.no_grad():
             model(torch.zeros(1, 3, imgsz, imgsz))
     finally:
+        torch.cat = orig_cat
         for handle in handles:
             handle.remove()
+
+    input_tids = set(parent_in)
+    input_store = {seen_store[key] for key in parent_in if seen_store.get(key) is not None}
+    prod, store_prod = {}, {}
+    keep = records[:32]
+    truncated_graph = len(records) > 32
+
+    def resolve(tid, depth=0):
+        if depth > 8:
+            return []
+        if tid in input_tids:
+            return [-1]
+        if tid in prod:
+            return [prod[tid]]
+        if tid in cat_map:
+            found = []
+            for src in cat_map[tid]:
+                found.extend(resolve(src, depth + 1))
+            return found
+        key = seen_store.get(tid)
+        if key is not None and key in store_prod:
+            return [store_prod[key]]
+        if key is not None and key in input_store:
+            return [-1]
+        return []
+
+    graph = []
+    for idx, rec in enumerate(keep):
+        src = []
+        for tid in rec["ins"]:
+            src.extend(resolve(tid))
+        graph.append(
+            {
+                "i": idx,
+                "name": rec["name"],
+                "path": rec["path"],
+                "call": rec["call"],
+                "type": rec["type"],
+                "act": rec["act"],
+                "params": rec["params"],
+                "shape": rec["shape"],
+                "from": sorted({x for x in src if x != idx and -1 <= x < len(keep)}),
+            }
+        )
+        if rec["out"] is not None:
+            prod[id(rec["out"])] = idx
+            try:
+                store_prod[rec["out"].untyped_storage().data_ptr()] = idx
+            except Exception:
+                pass
+
+    out_tensor = parent_out.get("t")
+    output = [x for x in (resolve(id(out_tensor)) if out_tensor is not None else []) if 0 <= x < len(keep)]
+    if not output and keep:
+        output = [len(keep) - 1]
+
     rows = []
 
     def walk(module, prefix, depth, parent_shape):
@@ -238,6 +384,8 @@ def expand_module(text, name, imgsz, index, max_depth=3):
         "params": int(sum(p.numel() for p in parent.parameters())),
         "rows": rows[:200],
         "truncated": len(rows) > 200,
+        "graph": {"nodes": graph, "output": output, "truncated": truncated_graph, "total": len(records)},
+        "out_shape": parent_out.get("shape"),
     }
 
 

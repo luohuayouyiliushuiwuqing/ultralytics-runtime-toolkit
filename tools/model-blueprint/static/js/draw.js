@@ -55,10 +55,11 @@ function roundedPath(points, radius = 22) {
   return `${d} L ${xn} ${yn}`;
 }
 function nodeSides(P) {
+  const h = P.h || H;
   return [
-    { side: 'right', x: P.x + W, y: P.y + H / 2, nx: 1, ny: 0, out: true },
-    { side: 'bottom', x: P.x + W / 2, y: P.y + H, nx: 0, ny: 1, out: true },
-    { side: 'left', x: P.x, y: P.y + H / 2, nx: -1, ny: 0, out: false },
+    { side: 'right', x: P.x + W, y: P.y + h / 2, nx: 1, ny: 0, out: true },
+    { side: 'bottom', x: P.x + W / 2, y: P.y + h, nx: 0, ny: 1, out: true },
+    { side: 'left', x: P.x, y: P.y + h / 2, nx: -1, ny: 0, out: false },
     { side: 'top', x: P.x + W / 2, y: P.y, nx: 0, ny: -1, out: false },
   ];
 }
@@ -80,7 +81,7 @@ function bestPorts(PA, PB, inSet, outSet) {
 }
 function shiftPort(port, P, Q) {
   if (port.side === 'right' || port.side === 'left') {
-    const dy = Q.y + H / 2 - (P.y + H / 2);
+    const dy = Q.y + (Q.h || H) / 2 - (P.y + (P.h || H) / 2);
     return { ...port, y: port.y + Math.max(-12, Math.min(12, dy * 0.18)) };
   }
   const dx = Q.x + W / 2 - (P.x + W / 2);
@@ -98,11 +99,11 @@ function portPath(PA, PB, inSet, outSet) {
 function archEdgePath(a, b, p) {
   const A = lastLayout.arch, PA = p[a], PB = p[b];
   if (b === A.last) {
-    const y = PA.y + H / 2, x1 = PA.x + W, dx = A.detectX;
+    const y = PA.y + (PA.h || H) / 2, x1 = PA.x + W, dx = A.detectX;
     const blocked = nodes.some((n, i) => {
       if (i === a || i === A.last) return false;
       const q = p[i];
-      return q && q.x >= x1 && q.x + W <= dx + 1 && Math.abs(q.y - PA.y) < H;
+      return q && q.x >= x1 && q.x + W <= dx + 1 && Math.abs(q.y - PA.y) < (PA.h || H);
     });
     if (!blocked) {
       if (x1 <= dx) return `M ${x1} ${y} L ${dx} ${y}`;
@@ -137,17 +138,18 @@ function drawArchEdge(g, a, b, p, hot) {
 function archLabelPos(a, b, p) {
   const A = lastLayout.arch, PA = p[a], PB = p[b];
   if (b === A.last) {
-    const y = PA.y + H / 2, x1 = PA.x + W, dx = A.detectX;
+    const y = PA.y + (PA.h || H) / 2, x1 = PA.x + W, dx = A.detectX;
     const blocked = nodes.some((n, i) => {
       if (i === a || i === A.last) return false;
       const q = p[i];
-      return q && q.x >= x1 && q.x + W <= dx + 1 && Math.abs(q.y - PA.y) < H;
+      return q && q.x >= x1 && q.x + W <= dx + 1 && Math.abs(q.y - PA.y) < (PA.h || H);
     });
     if (!blocked) return { x: (x1 + dx) / 2, y: y - 6, anchor: 'middle' };
     return { x: (x1 + 12 + dx - 16) / 2, y: ARCH_TOP - 24, anchor: 'middle' };
   }
-  if (Math.abs(PA.x - PB.x) < 1) return { x: PA.x + W / 2 + 8, y: (PA.y + PB.y + H) / 2, anchor: 'start' };
-  return { x: (PA.x + W + PB.x) / 2, y: (PA.y + PB.y + H) / 2 - 6, anchor: 'middle' };
+  const midY = (PA.y + (PA.h || H) / 2 + PB.y + (PB.h || H) / 2) / 2;
+  if (Math.abs(PA.x - PB.x) < 1) return { x: PA.x + W / 2 + 8, y: midY + 6, anchor: 'start' };
+  return { x: (PA.x + W + PB.x) / 2, y: midY - 6, anchor: 'middle' };
 }
 function drawArchLabels(g, p) {
   const A = lastLayout.arch;
@@ -165,7 +167,7 @@ function drawArchLabels(g, p) {
 function drawArchDetects(g, p) {
   const A = lastLayout.arch;
   A.anchors.forEach((a, k) => {
-    const y = a === A.last ? p[A.last].y : p[a].y;
+    const y = a === A.last ? p[A.last].y : p[a].y + ((p[a].h || H) - H) / 2;
     const box = el('g', { transform: `translate(${A.detectX},${y})`, style: 'cursor:pointer' }, g);
     const hot = sel === A.last;
     el('rect', { width: W, height: H, rx: 7, fill: '#eab308', 'fill-opacity': hot ? 0.3 : 0.16, stroke: hot ? 'var(--bp-acc)' : '#eab308', 'stroke-width': hot ? 2.4 : 1.3 }, box);
@@ -234,16 +236,66 @@ function drawDetailBody(node, info, id) {
     });
   }
 }
+function fmtParams(v) {
+  if (v == null) return '—';
+  if (v >= 1e6) return (v / 1e6).toFixed(2).replace(/\.?0+$/, '') + 'M';
+  if (v >= 1e3) return (v / 1e3).toFixed(1).replace(/\.?0+$/, '') + 'k';
+  return String(v);
+}
+function drawExpandedBody(node, i) {
+  const ex = expansions[i];
+  const rows = expRows(i);
+  const hTot = nodeH(i), top = 44, rowH = 30;
+  const cut = expTrunc(i);
+  el('text', { x: 8, y: 15, 'font-size': 11, fill: 'var(--bp-fg)' }, node).textContent = `#${i} ${trunc(nodes[i].module, 12)}`;
+  el('text', { x: W - 8, y: 15, 'font-size': 8.5, fill: 'var(--bp-mut)', 'text-anchor': 'end' }, node).textContent = `⊟ ${ex.graph.total || ex.graph.nodes.length} 步`;
+  const inShapes = (nodes[i].inputs || []).map((s) => fmtShapeHWC(s) || fmtShape(s)).filter(Boolean);
+  const inText = inShapes.length ? `输入 ${inShapes[0]}${inShapes.length > 1 ? ' +' + (inShapes.length - 1) : ''}` : '输入';
+  el('rect', { x: 6, y: 22, width: W - 12, height: 16, rx: 4, fill: 'var(--bp-bg)', stroke: 'var(--bp-bd)', 'stroke-width': 1 }, node);
+  el('text', { x: 11, y: 33, 'font-size': 8.5, fill: 'var(--bp-fg)' }, node).textContent = trunc(inText, 22);
+  rows.forEach((g) => {
+    (g.from || []).forEach((f) => {
+      let y0;
+      if (f < 0) y0 = 38;
+      else if (rows[f]) y0 = top + f * rowH + 26;
+      else return;
+      const y1 = top + g.i * rowH;
+      const cx = W / 2;
+      const d = f >= 0 && g.i - f > 1
+        ? roundedPath([[cx + 18, y0], [W - 5, y0 + 4], [W - 5, y1 - 4], [cx + 18, y1]], 5)
+        : `M ${cx} ${y0} C ${cx} ${y0 + 10}, ${cx} ${y1 - 10}, ${cx} ${y1}`;
+      el('path', { d, fill: 'none', stroke: 'var(--bp-bd)', 'stroke-width': 1.1, 'marker-end': 'url(#arrow)', opacity: 0.8 }, node);
+    });
+  });
+  rows.forEach((g, k) => {
+    const y = top + k * rowH;
+    const col = colorOf(g.type);
+    el('rect', { x: 6, y, width: W - 12, height: 26, rx: 5, fill: col, 'fill-opacity': 0.14, stroke: col, 'stroke-width': 1 }, node);
+    el('text', { x: 11, y: y + 10, 'font-size': 9, fill: 'var(--bp-fg)' }, node).textContent = trunc(g.call > 1 ? `${g.type} ×${g.call}` : g.type, 16);
+    el('text', { x: W - 11, y: y + 10, 'font-size': 8, fill: 'var(--bp-mut)', 'text-anchor': 'end' }, node).textContent = fmtParams(g.params);
+    el('text', { x: 11, y: y + 21, 'font-size': 7.5, fill: 'var(--bp-mut)' }, node).textContent = trunc(g.name, 10);
+    el('text', { x: W - 11, y: y + 21, 'font-size': 7.5, fill: 'var(--bp-mut)', 'text-anchor': 'end' }, node).textContent = fmtShapeHWC(g.shape) || '—';
+  });
+  if (cut) {
+    el('text', { x: W / 2, y: top + rows.length * rowH + 10, 'font-size': 7.5, fill: 'var(--bp-mut)', 'text-anchor': 'middle' }, node).textContent = `… 共 ${ex.graph.total || ex.graph.nodes.length} 个`;
+  }
+  const oy = hTot - 30;
+  el('rect', { x: 6, y: oy, width: W - 12, height: 18, rx: 4, fill: 'var(--bp-bg)', stroke: 'var(--bp-bd)', 'stroke-width': 1 }, node);
+  el('text', { x: 11, y: oy + 12, 'font-size': 8.5, fill: 'var(--bp-fg)' }, node).textContent = trunc(`输出 ${fmtShapeHWC(nodes[i].shape) || fmtShape(nodes[i].shape)}`, 22);
+}
 function drawNode(g, i, p) {
   const n = nodes[i];
   const col = colorOf(n.module);
   const node = el('g', { transform: `translate(${p[i].x},${p[i].y})`, style: 'cursor:grab' }, g);
   const edited = isEdited(n, i);
+  const h = nodeH(i);
   el('rect', {
-    width: W, height: H, rx: 7, fill: col, 'fill-opacity': i === sel ? 0.3 : 0.16,
+    width: W, height: h, rx: 7, fill: col, 'fill-opacity': i === sel ? 0.3 : 0.16,
     stroke: i === sel ? 'var(--bp-acc)' : col, 'stroke-width': i === sel ? 2.4 : 1.3,
   }, node);
-  if (detailOn) {
+  if (expHeight(i)) {
+    drawExpandedBody(node, i);
+  } else if (detailOn) {
     drawDetailBody(node, {
       name: n.module,
       args: argsBrief(n) || n.args.map(String).join(','),
@@ -263,7 +315,7 @@ function drawNode(g, i, p) {
     if (st) el('text', { x: divX + 18, y: 32, 'font-size': 9.5, fill: 'var(--bp-mut)', 'text-anchor': 'middle' }, node).textContent = st;
   }
   if (edited) el('circle', { cx: W - 8, cy: 9, r: 3, fill: '#f59e0b' }, node);
-  if (expansions[i]) el('text', { x: W + 7, y: 13, 'font-size': 11, fill: 'var(--bp-acc)', 'text-anchor': 'start' }, node).textContent = '⊟';
+  if (expansions[i] && !expHeight(i)) el('text', { x: W + 7, y: 13, 'font-size': 11, fill: 'var(--bp-acc)', 'text-anchor': 'start' }, node).textContent = '⊟';
   node.addEventListener('click', (ev) => { ev.stopPropagation(); select(i); });
   node.addEventListener('contextmenu', (ev) => openNodeMenu(ev, i));
   node.addEventListener('pointerdown', (ev) => startNodeDrag(ev, i));
@@ -308,7 +360,7 @@ function draw() {
   nodes.forEach((n, i) => { if (i !== A.last) drawNode(g, i, p); });
   drawArchDetects(g, p);
   if (!detailOn) drawArchLabels(g, p);
-  Object.keys(expansions).forEach((key) => { const i = Number(key); if (p[i]) drawExpansion(g, i, p[i]); });
+  Object.keys(expansions).forEach((key) => { const i = Number(key); if (i === A.last && p[i] && expansions[i].rows) drawExpansion(g, i, p[i]); });
   $('#undo').disabled = hist.length === 0;
   const dirty = nodes.filter((n, i) => isEdited(n, i)).length;
   $('#dirty').textContent = dirty ? `已修改 ${dirty} 层` : '未修改';

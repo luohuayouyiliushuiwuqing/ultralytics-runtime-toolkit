@@ -44,10 +44,25 @@ function colorOf(mod) {
   return '#64748b';
 }
 const inputs = (n, i) => n.from.map((f) => (f < 0 ? i + f : f));
+const EXP_CAP = 18;
+function expRows(i) {
+  const ex = expansions[i];
+  return ex && ex.graph ? ex.graph.nodes.slice(0, EXP_CAP) : [];
+}
+function expTrunc(i) {
+  const ex = expansions[i];
+  if (!ex || !ex.graph) return false;
+  return ex.graph.truncated || ex.graph.nodes.length > EXP_CAP;
+}
+function expHeight(i) {
+  if (i === nodes.length - 1 || !expansions[i]) return 0;
+  return 44 + expRows(i).length * 30 + (expTrunc(i) ? 14 : 0) + 32;
+}
+function nodeH(i) { return Math.max(H, expHeight(i)); }
 function pinPositions(pos) {
   const last = nodes.length - 1;
   nodes.forEach((n, i) => {
-    if (i !== last && n.pos && pos[i]) pos[i] = { x: n.pos.x, y: n.pos.y };
+    if (i !== last && n.pos && pos[i]) pos[i] = { ...pos[i], x: n.pos.x, y: n.pos.y };
   });
   return pos;
 }
@@ -84,24 +99,28 @@ function archLayout() {
   const panSorted = headAll.filter((i) => !fpn.has(i)).sort((x, y) => depth[x] - depth[y] || x - y);
   const bbX = 48;
   const pos = new Array(nodes.length);
-  backbone.forEach((i, k) => { pos[i] = { x: bbX, y: ARCH_TOP + k * ARCH_VGAP }; });
+  const hs = nodes.map((n, i) => nodeH(i));
+  const place = (i, x, y) => { pos[i] = { x, y, h: hs[i] }; };
+  let by = ARCH_TOP;
+  backbone.forEach((i) => { place(i, bbX, by); by += hs[i] + ARCH_VGAP; });
   const cols = [fpnSorted, panSorted].filter((c) => c.length);
   // 右列整体下移一行：P3 检测线从 FPN 顶行直接进 Detect，不再穿 PAN 首层
   cols.forEach((col, c) => {
     const x = bbX + (backbone.length ? 1 : 0) * ARCH_GAP + c * ARCH_GAP;
-    col.forEach((i, k) => { pos[i] = { x, y: ARCH_TOP + (k + c) * ARCH_VGAP }; });
+    let y = ARCH_TOP + c * ARCH_VGAP;
+    col.forEach((i) => { place(i, x, y); y += hs[i] + ARCH_VGAP; });
   });
   const detectX = (cols.length ? pos[cols[cols.length - 1][0]].x : bbX) + ARCH_GAP;
   pinPositions(pos);
   const anchorY = (a) => (a !== last && pos[a] ? pos[a].y : ARCH_TOP);
   const midAnchor = anchors[Math.floor((anchors.length - 1) / 2)];
-  pos[last] = { x: detectX, y: anchorY(midAnchor) };
+  pos[last] = { x: detectX, y: anchorY(midAnchor), h: hs[last] };
   const labels = anchors.map((a, k) => stageOf(nodes[a]) || 'out-' + (k + 1));
   const colOf = (x) => Math.round((x - bbX) / ARCH_GAP);
   const blockedAt = (a, b, y) => nodes.some((n, i) => {
     if (i === a || i === b || i === last) return false;
     const q = pos[i];
-    return q && q.x + W > pos[a].x + W && q.x < pos[b].x && y >= q.y - 1 && y <= q.y + H + 1;
+    return q && q.x + W > pos[a].x + W && q.x < pos[b].x && y >= q.y - 1 && y <= q.y + q.h + 1;
   });
   // 相邻列用三次曲线直连；隔列跳跃先试源行水平，再试目标行水平，最后走底部通道
   const edgeD = {};
@@ -113,12 +132,12 @@ function archLayout() {
       const A = pos[f], B = pos[i];
       if (!A || !B || Math.abs(A.x - B.x) < 1) return;
       if (colOf(B.x) - colOf(A.x) < 2) return;
-      const y1 = A.y + H / 2 + 6, y2 = B.y + H / 2, x1 = A.x + W, x2 = B.x;
+      const y1 = A.y + A.h / 2 + 6, y2 = B.y + B.h / 2, x1 = A.x + W, x2 = B.x;
       let pts;
       if (!blockedAt(f, i, y1)) pts = [[x1, y1], [x2 - 40, y1], [x2 - 40, y2], [x2, y2]];
       else if (!blockedAt(f, i, y2)) pts = [[x1, y1], [x1 + 40, y1], [x1 + 40, y2], [x2, y2]];
       else {
-        const yc = Math.max(...pos.filter(Boolean).map((q) => q.y)) + H + 14 + corridor * 12;
+        const yc = Math.max(...pos.filter(Boolean).map((q) => q.y + q.h)) + 14 + corridor * 12;
         corridor += 1;
         extraBottom = Math.max(extraBottom, corridor * 12 + 6);
         pts = [[x1, y1], [x1 + 40, y1], [x1 + 40, yc], [x2 - 40, yc], [x2 - 40, y2], [x2, y2]];
@@ -130,15 +149,15 @@ function archLayout() {
   if (backbone.length) {
     const pts = backbone.map((i) => pos[i]);
     const y0 = Math.min(...pts.map((q) => q.y)) - 46;
-    const y1 = Math.max(...pts.map((q) => q.y)) + H + 18;
+    const y1 = Math.max(...pts.map((q) => q.y + q.h)) + 18;
     groups.push({ label: 'Backbone', x: bbX - 16, y: y0, w: W + 32, h: y1 - y0 });
   }
-  const headPts = headAll.map((i) => pos[i]).concat(anchors.filter((a) => a !== last).map((a) => ({ x: detectX, y: anchorY(a) })));
+  const headPts = headAll.map((i) => pos[i]).concat(anchors.filter((a) => a !== last).map((a) => ({ x: detectX, y: anchorY(a), h: H })));
   if (headPts.length) {
     const x0 = Math.min(...headPts.map((q) => q.x)) - 16;
     const y0 = Math.min(...headPts.map((q) => q.y)) - 46;
     const x1 = Math.max(...headPts.map((q) => q.x)) + W + 16;
-    const y1 = Math.max(...headPts.map((q) => q.y)) + H + 18 + extraBottom;
+    const y1 = Math.max(...headPts.map((q) => q.y + q.h)) + 18 + extraBottom;
     groups.push({ label: 'Head', x: x0, y: y0, w: x1 - x0, h: y1 - y0 });
   }
   return { pos, arch: { last, anchors, labels, detectX, groups, backbone, fpn: fpnSorted, pan: panSorted, edgeD } };

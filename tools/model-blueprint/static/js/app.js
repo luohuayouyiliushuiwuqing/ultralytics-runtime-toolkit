@@ -16,7 +16,7 @@ function tipRow(label, value) {
 function hideNodeTip() { tip.style.display = 'none'; }
 function showNodeTip(i) {
   const n = nodes[i], p = lastLayout && lastLayout.pos[i];
-  if (!n || !p || nodeDrag || detailOn) return;
+  if (!n || !p || nodeDrag || detailOn || expHeight(i)) return;
   tip.textContent = '';
   const head = document.createElement('div');
   head.className = 'tip-head';
@@ -116,7 +116,7 @@ window.addEventListener('pointerup', () => {
 });
 function fit(overview) {
   const p = layout();
-  const w = Math.max(...p.map((q) => q.x)) + W + 80, h = Math.max(...p.map((q) => q.y)) + H + 40;
+  const w = Math.max(...p.map((q) => q.x)) + W + 80, h = Math.max(...p.map((q) => q.y + (q.h || H))) + 40;
   const r = svg.getBoundingClientRect();
   const rw = r.width || 900, rh = r.height || 640;
   const k = Math.min(1.15, Math.min((rw - 20) / w, (rh - 20) / h));
