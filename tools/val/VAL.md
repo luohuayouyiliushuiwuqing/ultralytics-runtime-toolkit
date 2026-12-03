@@ -168,3 +168,4 @@ $PY tools/val/val.py report /data/val-runs -o val-report.md --csv val-report.csv
 
 `val/v1` 只验证已有权重，不产生新权重，也不改变训练 manifest。
 训练使用 [`../training/SPEC.md`](../training/SPEC.md) 的 `train/v1`；训练后的多模型验证使用本规范。
+部署导出使用 [`../export/EXPORT.md`](../export/EXPORT.md) 的 `export/v1`。
