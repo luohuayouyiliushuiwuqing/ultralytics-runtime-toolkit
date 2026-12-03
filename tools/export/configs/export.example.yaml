@@ -1,0 +1,30 @@
+# Ultralytics 🚀 AGPL-3.0 License - https://ultralytics.com/license
+
+# export/v1 config: export multiple checkpoints to multiple deployment formats.
+# See ../EXPORT.md for the full contract; run with:
+#   python tools/export/export.py run <this file>
+
+id: uavqc__export__20261203-1200
+task: detect
+project: /data/export-runs
+
+models:
+  - name: yolov8n_relu
+    path: /data/runs/g01__yolov8n__relu__uavqc__base/weights/best.pt
+    notes: "ReLU variant"
+  - name: yolov8n_silu
+    path: /data/runs/g01__yolov8n__silu__uavqc__base/weights/best.pt
+    notes: "SiLU control"
+
+formats:
+  onnx:
+    opset: 17
+    simplify: true
+  engine:
+    half: true
+    workspace: 4
+
+export:
+  imgsz: 640
+  batch: 1
+  device: 0
