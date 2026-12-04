@@ -16,11 +16,23 @@ const onlyReady = ref(false);
 const runsError = ref("");
 const detailRun = ref<RunInfo | null>(null);
 const showDetail = ref(false);
+const roots = ref<string[]>([]);
+const root = ref<string | null>(null);
+
+async function loadConfig() {
+  try {
+    const cfg = await getJSON<{ roots: string[] }>("/api/config");
+    roots.value = cfg.roots;
+  } catch {
+    /* config is optional for run listing */
+  }
+}
 
 async function loadRuns() {
   runsError.value = "";
   try {
-    const data = await getJSON<{ runs: RunInfo[]; groups: RunGroup[] }>("/api/training");
+    const query = root.value ? `?root=${encodeURIComponent(root.value)}` : "";
+    const data = await getJSON<{ runs: RunInfo[]; groups: RunGroup[] }>(`/api/training${query}`);
     groups.value = data.groups;
     const valid = new Set(data.runs.map((run) => run.path));
     selected.value = new Set([...selected.value].filter((path) => valid.has(path)));
@@ -287,6 +299,7 @@ const resultColumns = [
   { title: "Run", key: "run" },
   { title: "模型", key: "model" },
   { title: "状态", key: "status", width: 110 },
+  { title: "参数量", key: "params", width: 100 },
   { title: "mAP50-95", key: "mAP50-95", width: 110 },
   { title: "mAP50", key: "mAP50", width: 100 },
   { title: "精确率", key: "precision", width: 100 },
@@ -299,7 +312,19 @@ function resultImages(model: ValModel) {
   return model.files?.filter((file) => file.is_image) ?? [];
 }
 
+function resultLinks(model: ValModel) {
+  return model.files?.filter((file) => !file.is_image) ?? [];
+}
+
+function statusType(status: string): "success" | "error" | "warning" | "default" {
+  if (status === "completed" || status === "done") return "success";
+  if (status === "failed" || status === "error") return "error";
+  if (status === "partial") return "warning";
+  return "default";
+}
+
 onMounted(() => {
+  loadConfig();
   loadRuns();
   loadResults();
 });
@@ -312,6 +337,14 @@ onMounted(() => {
       <n-tab-pane name="runs" tab="Runs">
         <n-space vertical size="medium">
           <n-space align="center">
+            <n-select
+              v-model:value="root"
+              :options="roots.map((r) => ({ label: r, value: r }))"
+              placeholder="全部根目录"
+              clearable
+              style="max-width: 360px"
+              @update:value="loadRuns"
+            />
             <n-input v-model:value="search" placeholder="搜索 model / dataset / run..." style="max-width: 320px" clearable />
             <n-checkbox v-model:checked="onlyReady">只看有 best.pt</n-checkbox>
             <n-button @click="loadRuns">刷新</n-button>
@@ -523,17 +556,41 @@ onMounted(() => {
           </n-space>
           <n-alert v-if="error" type="error" :title="error" />
           <template v-else-if="result">
-            <n-space>
-              <n-tag :type="result.status === 'completed' ? 'success' : 'error'">{{ result.status }}</n-tag>
-              <n-text depth="3">mode {{ result.mode }} · profile {{ result.profile }}</n-text>
+            <n-space align="center">
+              <n-tag :type="statusType(result.status)">{{ result.status }}</n-tag>
+              <n-text depth="3">
+                models {{ result.models_ok ?? "-" }}/{{ result.models_total ?? "-" }} · mode {{ result.mode }} ·
+                profile {{ result.profile }}
+              </n-text>
             </n-space>
             <Chart :option="chartOption" />
             <n-card v-for="group in result.groups" :key="group.id" :title="group.dataset">
-              <template #header-extra><n-text depth="3">{{ group.data_config }}</n-text></template>
+              <template #header-extra>
+                <n-space align="center" :size="12">
+                  <n-text depth="3">{{ group.data_config }}</n-text>
+                  <n-space v-if="group.comparison_files?.length" :size="8">
+                    <n-a
+                      v-for="file in group.comparison_files"
+                      :key="file.path"
+                      :href="file.url"
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      {{ file.name }}
+                    </n-a>
+                  </n-space>
+                </n-space>
+              </template>
               <n-data-table :columns="resultColumns" :data="group.models" :bordered="false" />
               <n-space vertical size="small" style="margin-top: 16px">
-                <n-card v-for="model in group.models" :key="model.save_dir" size="small" :title="model.model">
-                  <n-space>
+                <n-card v-for="model in group.models" :key="model.save_dir" size="small">
+                  <template #header>
+                    <n-space align="center" :size="8">
+                      <span>{{ model.model }}</span>
+                      <n-tag size="small" :type="statusType(model.status)">{{ model.status }}</n-tag>
+                    </n-space>
+                  </template>
+                  <n-space align="center">
                     <n-image
                       v-for="file in resultImages(model)"
                       :key="file.path"
@@ -543,6 +600,16 @@ onMounted(() => {
                       :src="file.url"
                       :preview-src="file.url"
                     />
+                    <n-a
+                      v-for="file in resultLinks(model)"
+                      :key="file.path"
+                      :href="file.url"
+                      target="_blank"
+                      rel="noreferrer"
+                      style="font-size: 12px"
+                    >
+                      {{ file.name }}
+                    </n-a>
                   </n-space>
                 </n-card>
               </n-space>

@@ -7,6 +7,11 @@
 - 后端：FastAPI + Pydantic + uvicorn
 - 前端：Vue 3 + TypeScript + Vite + Naive UI + ECharts
 
+新增能力：
+
+- **训练启动**（原仅 CLI `train.py`）：表单组装 train/v1 配置、`--dry-run` 预检、
+  后台任务执行、console.log 实时日志、取消（进程组终止，连 yolo 子进程一起回收）
+
 已合并的独立 UI（后端逻辑仍以模块方式复用，不再单独起服务）：
 
 - **Val UI**（原 `tools/val/server.py`）：run 分组选择、预检、验证任务提交/轮询/取消、结果查看
@@ -41,6 +46,7 @@ npm run build
 - `GET /api/models`
 - `GET /api/model/collect|info`、`POST /api/model/recompute|expand|save|upload`
 - `GET /api/training`
+- `POST /api/train/preflight`、`POST /api/train/jobs`、`GET /api/train/jobs[/{id}]`、`POST /api/train/jobs/{id}/cancel`
 - `GET /api/validation?out=...`
 - `POST /api/val/preflight`、`POST /api/val/jobs`、`GET /api/val/jobs[/{id}]`、`POST /api/val/jobs/{id}/cancel`
 - `GET /api/exports`

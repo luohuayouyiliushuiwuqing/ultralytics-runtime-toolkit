@@ -6,6 +6,8 @@ import argparse
 import hashlib
 import json
 import mimetypes
+import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -324,6 +326,7 @@ def _run_job(job, config_path):
             stderr=subprocess.STDOUT,
             text=True,
             bufsize=1,
+            start_new_session=True,  # own process group so cancel reaps the whole tree
         )
         job["process"] = proc
         if proc.stdout:
@@ -354,7 +357,10 @@ def cancel_job(job_id):
         return None
     proc = job.get("process")
     if proc and proc.poll() is None:
-        proc.terminate()
+        try:
+            os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+        except (ProcessLookupError, PermissionError, OSError):
+            proc.terminate()
         append_log(job, "cancel requested")
     return public_job(job)
 

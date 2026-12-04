@@ -57,6 +57,28 @@ export interface ValPreflight {
   error?: string;
 }
 
+export interface TrainJob {
+  id: string;
+  status: string;
+  created?: string;
+  started?: string | null;
+  finished?: string | null;
+  config?: string;
+  run_dir?: string;
+  error?: string;
+  returncode?: number;
+  log?: string[];
+}
+
+export interface TrainPreflight {
+  ok: boolean;
+  code: number;
+  config: Record<string, unknown>;
+  stdout?: string;
+  stderr?: string;
+  error?: string;
+}
+
 export interface ModelInfo { path: string; name: string; kind: string; size: number; }
 export interface ExportInfo {
   run: string; run_path: string; format: string | null; status: string | null;

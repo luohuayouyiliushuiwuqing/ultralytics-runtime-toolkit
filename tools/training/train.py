@@ -677,7 +677,11 @@ def _build_command(manifest, project, train):
     ]
     if manifest.get("pretrained"):
         argv.append(f"pretrained={manifest['pretrained']['path']}")
-    argv += [f"{k}={_fmt(v)}" for k, v in train.items()]
+    # cmd_run pre-creates <project>/<id> to freeze provenance before training and
+    # owns the overwrite guard itself; without exist_ok yolo increments the name
+    # to <id>-2 and the post-run artifact check fails.
+    argv += [f"{k}={_fmt(v)}" for k, v in train.items() if k != "exist_ok"]
+    argv.append("exist_ok=True")
     return argv
 
 

@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from .config import Settings
-from .routers import config, data, data_jobs, export, files, models, overview, training, validation, val_jobs
+from .routers import config, data, data_jobs, export, files, models, overview, training, train_jobs, validation, val_jobs
 
 app = FastAPI(title="Ultralytics Toolkit UI", version="1.0.0")
 app.add_middleware(
@@ -23,6 +23,7 @@ for router in (
     overview.router,
     models.router,
     training.router,
+    train_jobs.router,
     validation.router,
     val_jobs.router,
     export.router,
