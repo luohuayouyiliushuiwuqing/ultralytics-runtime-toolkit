@@ -23,33 +23,51 @@
 2. **`nc` 必须与数据集类别数一致。**
    - YAML 不写 `nc:`、或 `nc` 与 `data.yaml` 的类别数不一致，直接拒绝训练。
    - 确需保留旧 head（例如历史异常结构）时，配置写 `allow_nc_remap: true`；该 run 会被标记为 variant，不能与标准结构直接比较。
-3. **数据版本必须固定。**
+3. **数据版本必须固定，但不在 run 内复制数据集。**
    - run 期间不得修改 `data.yaml`。
-   - manifest 记录 `data.yaml` 的 sha256、类别表、每个 split 的图片/标签/框数和 split 指纹
+   - manifest 记录原始 `data.yaml` 路径、sha256、类别表、每个 split 的图片/标签/框数和 split 指纹
      （split 指纹 = 排序后的图片相对路径 + 标签文件内容）。
+   - `provenance/data.yaml` 只保存数据配置文件，不复制图片、标签或数据目录。
    - 训练后 `verify` 会比对 `provenance/data.yaml`；不一致的 run 不得用于结论。
 4. **禁止覆盖已有 run。** `project/id` 已存在且含 `results.csv`、`args.yaml` 或 `weights/` 时直接报错，换 `id`。
 5. **参数以解析后为准。** manifest 同时保存 `hparams_requested`（配置写的）和 `hparams_resolved`（训练后从 `args.yaml` 读回的）。
-6. **环境必须留痕。** 记录 ultralytics / torch / CUDA / Python / GPU，以及 ultralytics 仓库和本工具仓库的 commit 与 dirty 状态。
-7. **产物必须齐全。**
+6. **环境、时间和代码版本必须留痕。**
+   - 记录主要包版本：ultralytics、torch、torchvision、numpy、opencv、
+     pillow、pyyaml、onnx、onnxruntime。
+   - 记录 `started_at`、`finished_at`、`duration_seconds`。
+   - 记录训练配置所在项目、工具仓库、ultralytics 仓库的 commit、branch、dirty、describe 和 tag。
+   - 同时写出 `tags.json`、`provenance/environment.json`、`provenance/git.json`，便于直接追溯。
+7. **训练参数只用于对比。**
+   - `args.yaml` 保留 Ultralytics 解析后的完整参数。
+   - manifest 的 `comparison` 只保留验证对比需要的字段，不把完整参数当作核心产物。
+
+8. **产物必须齐全。**
 
    ```
    <project>/<id>/
+   ├── tags.json              # 平铺追溯标签：版本、时间、git、数据/模型哈希
    ├── provenance/
-   │   ├── manifest.json      # 唯一权威记录
+   │   ├── manifest.json      # run 索引与溯源记录
    │   ├── model.yaml         # YAML 训练时的模型定义副本；pt-checkpoint run 为 model.pt
-   │   ├── data.yaml          # 训练时数据集定义副本
-   │   └── pretrained.json    # 预训练权重指纹与来源；从头训练写 {"info": "trained from scratch"}
-   ├── args.yaml              # ultralytics 原生记录（只有路径字符串，不能替代 manifest）
+   │   ├── data.yaml          # 只保存数据配置，不复制图片/标签
+   │   ├── pretrained.json    # 预训练权重指纹与来源
+   │   ├── environment.json   # 包版本、CUDA/Python/GPU 等
+   │   └── git.json           # project/toolkit/ultralytics 的 git 详情
+   ├── args.yaml              # ultralytics 原生完整参数，用于验证前对比
    ├── results.csv
    ├── console.log
-   └── weights/{best,last}.pt
+   ├── *.png / *.jpg          # 训练时原生验证图与指标曲线
+   ├── weights/{best,last}.pt # 模型固定位置，不改变
+   ├── val/                   # 可选：val.py 写回本 run 的验证结果
+   └── export/                # 可选：export.py 平铺写入导出模型和参数 JSON
    ```
 
-8. **验收必须通过。** `checks.structure_matches == true`；否则必须在 `notes` 写明例外，并按 variant 处理，不得当作标准结果。
-9. **可比性判据。** 只有 `dataset.data_yaml_sha256`、`dataset.split_fingerprint`、`pretrained.sha256`、
+   `val/` 和 `export/` 由对应工具按需创建；训练工具不会移动或重写 `weights/`。
+
+9. **验收必须通过。** `checks.structure_matches == true`；否则必须在 `notes` 写明例外，并按 variant 处理，不得当作标准结果。
+10. **可比性判据。** 只有 `dataset.data_yaml_sha256`、`dataset.split_fingerprint`、`pretrained.sha256`、
    `seed`、`imgsz`、`epochs`、`batch` 都一致的 run 才可直接比较。报告指标时必须同时给 `best_epoch` 与 `stopped_early`。
-10. **可复现声明要诚实。** `deterministic: true` 只表示已开启确定性开关；GPU 上仍可能因 cuDNN、驱动、硬件差异产生非逐位一致。
+11. **可复现声明要诚实。** `deterministic: true` 只表示已开启确定性开关；GPU 上仍可能因 cuDNN、驱动、硬件差异产生非逐位一致。
 
 ## 3. 配置格式
 
@@ -121,7 +139,13 @@ yolo26x_relu__uavqc__prod__20261201-0900
   "id": "yolov8n_relu__uavqc__baseline",
   "task": "detect",
   "status": "completed",
+  "config": "/path/to/train.yaml",
+  "config_sha256": "…",
   "created_at": "2026-11-30T14:00:00+08:00",
+  "started_at": "2026-11-30T14:00:00+08:00",
+  "finished_at": "2026-11-30T16:30:00+08:00",
+  "duration_seconds": 9000.0,
+  "git": {},
   "command": ["yolo", "detect", "train", "..."],
   "model": {},
   "pretrained": {},
@@ -129,6 +153,7 @@ yolo26x_relu__uavqc__prod__20261201-0900
   "environment": {},
   "hparams_requested": {},
   "hparams_resolved": {},
+  "comparison": {},
   "result": {},
   "checkpoints": {},
   "checks": {},
@@ -139,18 +164,36 @@ yolo26x_relu__uavqc__prod__20261201-0900
 
 | 字段 | 内容 |
 |---|---|
+| `config` / `config_sha256` | 训练配置路径与 sha256 |
+| `started_at` / `finished_at` / `duration_seconds` | 训练开始、结束与耗时 |
+| `git` | `project`、`toolkit`、`ultralytics` 三个仓库的 commit/branch/dirty/describe/tags |
 | `model` | `kind`、`yaml_sha256`（YAML 训练）或权重 `sha256`（pt 训练）、`nc_declared`、`nc_build`、`conv_act_counts`、`params` |
 | `pretrained` | `path`、`sha256`、`conv_act_counts`、`params`、`source`；从头训练为 `null` |
 | `dataset` | `data_yaml_sha256`、`classes`、`splits`、`split_fingerprint`（图片路径 + 标签内容） |
-| `environment` | ultralytics/torch/CUDA/Python/GPU、两个仓库的 commit 与 dirty 状态 |
+| `environment` | Python/平台/GPU/CUDA、主要包版本（`packages`）及兼容字段 |
 | `hparams_requested` | 配置里的 `train` 段 |
 | `hparams_resolved` | 训练后从 `args.yaml` 读回的全部生效参数 |
+| `comparison` | 只给验证对比使用的参数子集，如 `imgsz/epochs/batch/seed/optimizer/lr0` |
 | `result` | `best_epoch`、`epochs_completed`、`stopped_early`、`metrics` |
 | `checkpoints` | `best`/`last` 的 sha256、参数量、Conv 激活构成 |
 | `checks` | 声明结构与保存权重的一致性结论 |
 
-`created_at` 是训练开始时间；`status` 为 `running`、`completed`、`failed` 或 `backfilled`。
-训练失败也会留下 manifest 与 `console.log`，便于定位。
+`created_at` 是 manifest 创建时间；`started_at` 是训练开始时间；
+`finished_at` / `duration_seconds` 在训练结束或失败后写入。
+`status` 为 `running`、`completed`、`failed` 或 `backfilled`。
+训练失败也会留下 manifest、`tags.json` 与 `console.log`，便于定位。
+
+### 可追溯标签 `tags.json`
+
+`tags.json` 是给人和脚本直接读取的平铺标签，包含：
+
+- `run_id` / `status` / `config` / `config_sha256`
+- `started_at` / `finished_at` / `duration_seconds`
+- `git_project_commit` / `git_project_short_commit` / `git_project_branch` / `git_project_dirty`
+- `git_project_describe` / `git_project_tags` / `git_toolkit_commit` / `git_ultralytics_commit`
+- `packages` 及各主要包版本
+- `dataset_data_yaml` / `dataset_data_yaml_sha256` / `dataset_split_fingerprint`
+- `model_sha256` / `best_sha256` / `last_sha256`
 
 ## 6. 一致性判据
 
@@ -215,6 +258,8 @@ $PY tools/training/train.py backfill /data/runs/<id> --pretrained-source "..."
 - [ ] `checks.structure_matches == true`
 - [ ] `result.best_epoch` 与 `stopped_early` 已记录
 - [ ] `weights/best.pt` 与 `weights/last.pt` 存在
+- [ ] `tags.json`、`provenance/environment.json`、`provenance/git.json` 存在
+- [ ] `started_at`、`finished_at`、`duration_seconds` 与项目 git commit 已记录
 - [ ] 结论引用的是 `best.pt`，不是训练中途的其他权重
 
 ## 10. 常见失败
@@ -233,5 +278,6 @@ $PY tools/training/train.py backfill /data/runs/<id> --pretrained-source "..."
 一次只改一个变量、基线 id、可比性判据、汇总表格式。这些不属于 `train/v1`，不要写进本工具的 manifest，
 也不要用本工具的 `report` 代替实验结论。
 
-训练后的多模型批量验证使用独立的 `val/v1`，入口为 `tools/val/val.py`，
-见 [`../val/VAL.md`](../val/VAL.md)。
+训练后的多模型验证使用 `val/v2`，入口为 `tools/val/val.py`，见 [`../val/VAL.md`](../val/VAL.md)。
+部署导出使用 `export/v2`，入口为 `tools/export/export.py`，
+见 [`../export/EXPORT.md`](../export/EXPORT.md)。

@@ -28,6 +28,14 @@ import sys
 import tempfile
 from pathlib import Path
 
+from run_tags import (
+    build_tags,
+    git_fingerprint,
+    package_versions,
+    project_git_fingerprint,
+    ultralytics_git_fingerprint,
+)
+
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".bmp", ".webp", ".tif", ".tiff", ".dng"}
 TASKS = {"detect", "segment", "classify", "pose", "obb"}
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -45,6 +53,7 @@ PRIMARY_METRICS = (
     "fitness",
 )
 SCHEMA = "train/v1"
+COMPARISON_KEYS = ("imgsz", "epochs", "batch", "seed", "optimizer", "lr0", "device", "workers", "fraction")
 
 
 def sha256_file(path, chunk=1 << 20):
@@ -383,7 +392,7 @@ def _git_info(path):
 
 def environment_fingerprint():
     """Record runtime and repository identity."""
-    env = {"python": sys.version.split()[0], "platform": platform.platform()}
+    env = {"python": sys.version.split()[0], "platform": platform.platform(), "packages": package_versions()}
     try:
         import torch
 
@@ -401,10 +410,16 @@ def environment_fingerprint():
     try:
         import ultralytics
 
-        repo = Path(ultralytics.__file__).resolve().parent.parent
-        env["ultralytics"] = ultralytics.__version__
-        env["ultralytics_repo"] = str(repo)
-        env["ultralytics_commit"], env["ultralytics_dirty"] = _git_info(repo)
+        env["ultralytics"] = getattr(ultralytics, "__version__", None)
+        package_file = getattr(ultralytics, "__file__", None)
+        if package_file:
+            repo = Path(package_file).resolve().parent.parent
+            env["ultralytics_repo"] = str(repo)
+            env["ultralytics_commit"], env["ultralytics_dirty"] = _git_info(repo)
+        else:
+            env["ultralytics_repo"] = None
+            env["ultralytics_commit"] = None
+            env["ultralytics_dirty"] = None
     except ImportError:
         env["ultralytics"] = None
 
@@ -502,12 +517,26 @@ def build_pre_manifest(conf, conf_path, strict=True):
     if "val" not in dataset["splits"]:
         warnings.append("data.yaml has no resolvable val split; metrics may be missing")
 
+    created_at = now()
+    started_at = created_at if strict else None
+    config_file = conf_path if conf_path.is_file() else None
+    git_info = {
+        "project": project_git_fingerprint(conf_path),
+        "toolkit": git_fingerprint(Path(__file__).resolve().parents[2]),
+        "ultralytics": ultralytics_git_fingerprint(),
+    }
     return {
         "schema": SCHEMA,
         "id": run_id,
         "task": task,
         "status": "backfilled" if not strict else "running",
-        "created_at": now(),
+        "config": str(config_file) if config_file else None,
+        "config_sha256": sha256_file(config_file) if config_file else None,
+        "created_at": created_at,
+        "started_at": started_at,
+        "finished_at": None,
+        "duration_seconds": None,
+        "git": git_info,
         "allow_nc_remap": allow_nc_remap,
         "model": model,
         "pretrained": pretrained,
@@ -515,6 +544,7 @@ def build_pre_manifest(conf, conf_path, strict=True):
         "environment": environment_fingerprint(),
         "hparams_requested": dict(conf.get("train") or {}),
         "hparams_resolved": None,
+        "comparison": {},
         "command": None,
         "result": None,
         "checkpoints": {},
@@ -527,6 +557,18 @@ def build_pre_manifest(conf, conf_path, strict=True):
 def post_manifest(manifest, run_dir):
     """Fill resolved params, results, checkpoints, and consistency checks."""
     run_dir = Path(run_dir)
+    if manifest.get("started_at"):
+        finished_at = now()
+        manifest["finished_at"] = finished_at
+        try:
+            started = datetime.datetime.fromisoformat(str(manifest["started_at"]))
+            finished = datetime.datetime.fromisoformat(finished_at)
+            manifest["duration_seconds"] = round((finished - started).total_seconds(), 3)
+        except ValueError:
+            manifest["duration_seconds"] = None
+    else:
+        manifest.setdefault("finished_at", None)
+        manifest.setdefault("duration_seconds", None)
     args_yaml = run_dir / "args.yaml"
     if args_yaml.is_file():
         manifest["hparams_resolved"] = load_yaml(args_yaml)
@@ -545,6 +587,7 @@ def post_manifest(manifest, run_dir):
 
     result = manifest.get("result") or {}
     resolved = manifest.get("hparams_resolved") or {}
+    manifest["comparison"] = {key: resolved.get(key) for key in COMPARISON_KEYS if key in resolved}
     if result:
         result["stopped_early"] = result.get("epochs_completed", 0) < int(float(resolved.get("epochs") or 0))
 
@@ -598,6 +641,9 @@ def copy_provenance(manifest, run_dir):
         shutil.copy2(data_src, data_dst)
     write_json(prov / "pretrained.json", manifest.get("pretrained") or {"info": "trained from scratch"})
     write_json(prov / "manifest.json", manifest)
+    write_json(prov / "environment.json", manifest.get("environment") or {})
+    write_json(prov / "git.json", manifest.get("git") or {})
+    write_json(run_dir / "tags.json", build_tags(manifest))
 
 
 def yolo_bin():
@@ -639,6 +685,10 @@ def _summary(manifest, run_dir):
     return {
         "id": manifest["id"],
         "run_dir": str(run_dir),
+        "config": manifest.get("config"),
+        "started_at": manifest.get("started_at"),
+        "git_project": (manifest.get("git") or {}).get("project"),
+        "packages": (manifest.get("environment") or {}).get("packages"),
         "task": manifest["task"],
         "model": {
             "kind": manifest["model"]["kind"],
@@ -850,7 +900,7 @@ def cmd_backfill(args):
         "notes": "backfilled from args.yaml; hparams_requested is unavailable",
         "train": {},
     }
-    manifest = build_pre_manifest(conf, run_dir, strict=False)
+    manifest = build_pre_manifest(conf, args_yaml, strict=False)
     manifest["status"] = "backfilled"
     manifest["hparams_requested"] = None
     manifest["hparams_resolved"] = hparams
