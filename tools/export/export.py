@@ -1,21 +1,16 @@
 #!/usr/bin/env python3
 # Ultralytics 🚀 AGPL-3.0 License - https://ultralytics.com/license
-"""Export Ultralytics checkpoints to deployment formats (schema export/v1).
+"""Export models from training run directories into each run's export/ directory.
 
 Subcommands:
-  run CONFIG.yaml [--dry-run]   export every model to every configured format
-  report ROOT [ROOT ...]        markdown table of recorded export runs
+  run CONFIG.yaml [--dry-run]   export configured formats for every run
+  _one JOB.json                 internal one-model one-format export worker
 
-This tool only exports existing .pt weights. Training lives under tools/training and
-validation under tools/val; neither is imported here.
-
-Examples:
-  python tools/export/export.py run tools/export/configs/xxx-export.yaml --dry-run
-  python tools/export/export.py report /data/export-runs -o export-report.md --csv export-report.csv
+Export outputs are flat: <run>/export/<run>.<ext> for the model and
+<run>/export/<run>_<format>.json for its parameters, hashes, and status.
 """
 
 import argparse
-import csv
 import json
 import re
 import shutil
@@ -29,68 +24,26 @@ from pathlib import Path
 from provenance import (
     _fmt,
     artifact_fingerprint,
-    ckpt_fingerprint,
     environment_fingerprint,
     load_yaml,
     now,
     resolve_path,
     sha256_file,
     write_json,
-    yolo_bin,
 )
 
 TASKS = {"detect", "segment", "classify", "pose", "obb"}
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
-EXPORT_SCHEMA = "export/v1"
-EXPORT_CONTROL_KEYS = {"model", "format", "task", "project", "name", "exist_ok", "save_dir"}
+EXPORT_SCHEMA = "export/v2"
+EXPORT_CONTROL_KEYS = {"model", "format", "task", "run", "project", "exist_ok", "save_dir"}
 
 
-def _default_model_name(path):
-    path = Path(path)
-    if path.parent.name == "weights" and path.parent.parent.name:
-        return path.parent.parent.name
-    return path.stem
-
-
-def _normalize_models(value, base):
-    """Accept a list of {name, path} entries or a {name: path} mapping."""
-    if isinstance(value, dict):
-        items = [{"name": str(name), "path": path} for name, path in value.items()]
-    elif isinstance(value, list):
-        items = []
-        for item in value:
-            if isinstance(item, str):
-                items.append({"path": item})
-            elif isinstance(item, dict):
-                items.append(dict(item))
-            else:
-                sys.exit("ERROR: `models` entries must be a path string or a mapping with name/path")
-    else:
-        sys.exit("ERROR: `models` must be a list or a mapping")
-    if not items:
-        sys.exit("ERROR: `models` is empty")
-
-    normalized, seen = [], set()
-    for item in items:
-        if not item.get("path"):
-            sys.exit("ERROR: every `models` entry needs a `path`")
-        path = resolve_path(base, item["path"])
-        if path.suffix.lower() != ".pt":
-            sys.exit(f"ERROR: export only supports .pt checkpoints, got {path}")
-        if not path.is_file():
-            sys.exit(f"ERROR: model checkpoint not found: {path}")
-        name = str(item.get("name") or _default_model_name(path))
-        if not ID_RE.match(name):
-            sys.exit(f"ERROR: invalid model name `{name}`; use [A-Za-z0-9][A-Za-z0-9._-]*")
-        if name in seen:
-            sys.exit(f"ERROR: duplicate model name `{name}`")
-        seen.add(name)
-        normalized.append({"name": name, "path": str(path), "notes": item.get("notes") or ""})
-    return normalized
+def _safe_name(value):
+    name = re.sub(r"[^A-Za-z0-9._-]+", "_", str(value)).strip("._-")
+    return name or "run"
 
 
 def _normalize_formats(value):
-    """Accept [onnx, ...], [{format: onnx, ...}, ...] or {onnx: {args}}."""
     if isinstance(value, dict):
         raw = [(str(name), args) for name, args in value.items()]
     elif isinstance(value, list):
@@ -142,36 +95,59 @@ def _merged_args(shared, overrides, where):
     return {**shared, **overrides}
 
 
-def build_export_manifest(conf, conf_path):
-    """Validate an export/v1 config and fingerprint every checkpoint."""
-    conf_path = Path(conf_path).resolve()
-    for key in ("id", "models", "formats"):
-        if not conf.get(key):
-            sys.exit(f"ERROR: {conf_path} missing required key `{key}`")
-    run_id = str(conf["id"])
-    if not ID_RE.match(run_id):
-        sys.exit(f"ERROR: invalid id `{run_id}`; use [A-Za-z0-9][A-Za-z0-9._-]*")
-    task = str(conf.get("task") or "detect").lower()
-    if task not in TASKS:
-        sys.exit(f"ERROR: unsupported task `{task}`; expected one of {sorted(TASKS)}")
+def _load_manifest(run_dir):
+    for name in ("provenance/manifest.json", "manifest.json"):
+        path = run_dir / name
+        if path.is_file():
+            try:
+                return json.loads(path.read_text(encoding="utf-8"))
+            except json.JSONDecodeError as exc:
+                sys.exit(f"ERROR: invalid manifest {path}: {exc}")
+    sys.exit(f"ERROR: training manifest not found under {run_dir}")
 
+
+def _load_run(path, weights_name):
+    run_dir = Path(path).expanduser().resolve()
+    if not run_dir.is_dir():
+        sys.exit(f"ERROR: run directory not found: {run_dir}")
+    manifest = _load_manifest(run_dir)
+    model_path = run_dir / "weights" / f"{weights_name}.pt"
+    if not model_path.is_file():
+        sys.exit(f"ERROR: run has no weights/{weights_name}.pt: {run_dir}")
+    task = str(manifest.get("task") or "detect").lower()
+    if task not in TASKS:
+        sys.exit(f"ERROR: unsupported task `{task}` in {run_dir}")
+    name = _safe_name(manifest.get("id") or run_dir.name)
+    return {
+        "run_dir": run_dir,
+        "manifest": manifest,
+        "name": name,
+        "task": task,
+        "model_path": str(model_path),
+        "model_sha256": sha256_file(model_path),
+    }
+
+
+def _existing_export_outputs(base):
+    base = Path(base)
+    found = [base]
+    found.extend(base.parent.glob(f"{base.name}.*"))
+    return [path for path in found if path.exists()]
+
+
+def build_plan(conf, conf_path):
+    conf_path = Path(conf_path).resolve()
     base = conf_path.parent
-    project = resolve_path(base, conf.get("project") or "/data/export-runs")
-    models = _normalize_models(conf["models"], base)
-    model_entries = []
-    for model in models:
-        fp = ckpt_fingerprint(Path(model["path"]))
-        model_entries.append(
-            {
-                "name": model["name"],
-                "path": model["path"],
-                "notes": model["notes"],
-                "sha256": fp["sha256"],
-                "params": fp["params"],
-                "conv_act_counts": fp["conv_act_counts"],
-                "embedded_nc": fp.get("embedded_nc"),
-            }
-        )
+    runs_value = conf.get("runs")
+    if isinstance(runs_value, str):
+        runs_value = [runs_value]
+    if not isinstance(runs_value, list) or not runs_value:
+        sys.exit("ERROR: `runs` must be a non-empty list of training run directories")
+
+    weights_name = str(conf.get("weights") or "best").lower()
+    if weights_name not in {"best", "last"}:
+        sys.exit("ERROR: `weights` must be `best` or `last`")
+    runs = [_load_run(resolve_path(base, value), weights_name) for value in runs_value]
 
     shared = conf.get("export") or {}
     if not isinstance(shared, dict):
@@ -181,180 +157,62 @@ def build_export_manifest(conf, conf_path):
         args = _merged_args(shared, spec["args"], f"formats.{spec['format']}")
         formats.append({"format": spec["format"], "args": args})
 
-    return {
-        "schema": EXPORT_SCHEMA,
-        "id": run_id,
-        "task": task,
-        "status": "running",
-        "created_at": now(),
-        "finished_at": None,
-        "project": str(project),
-        "config": str(conf_path),
-        "config_sha256": sha256_file(conf_path),
-        "environment": environment_fingerprint(),
-        "models": model_entries,
-        "export_args": dict(shared),
-        "formats": formats,
-        "exports": [],
-        "checks": {},
-        "comparison": None,
-        "warnings": [],
-        "notes": conf.get("notes") or "",
-    }
-
-
-def copy_export_provenance(manifest, run_dir, conf_path):
-    """Freeze the export config beside the manifest."""
-    run_dir = Path(run_dir)
-    prov = run_dir / "provenance"
-    prov.mkdir(parents=True, exist_ok=True)
-    conf_src = Path(conf_path).resolve()
-    conf_dst = prov / "export.yaml"
-    if conf_src != conf_dst.resolve():
-        shutil.copy2(conf_src, conf_dst)
-    write_json(prov / "manifest.json", manifest)
-
-
-def _build_exports(manifest):
-    exports = []
-    for model in manifest["models"]:
-        for fmt in manifest["formats"]:
-            exports.append(
+    jobs = []
+    seen_jobs = set()
+    for run in runs:
+        export_dir = run["run_dir"] / "export"
+        for fmt in formats:
+            key = (str(run["run_dir"]), fmt["format"])
+            if key in seen_jobs:
+                sys.exit(f"ERROR: duplicate run/format pair: {key}")
+            seen_jobs.add(key)
+            artifact_base = export_dir / run["name"]
+            meta_base = export_dir / f"{run['name']}_{fmt['format']}"
+            jobs.append(
                 {
-                    "model": model["name"],
+                    "run": str(run["run_dir"]),
+                    "run_name": run["name"],
+                    "model": run["model_path"],
+                    "model_sha256": run["model_sha256"],
+                    "task": run["task"],
                     "format": fmt["format"],
-                    "source_path": model["path"],
-                    "source_sha256": model["sha256"],
                     "args": dict(fmt["args"]),
-                    "status": "pending",
-                    "artifact": None,
-                    "artifact_kind": None,
-                    "artifact_size": None,
-                    "artifact_sha256": None,
-                    "artifact_files": None,
-                    "duration_s": None,
-                    "log": None,
-                    "command": None,
-                    "ultralytics_command": None,
-                    "error": None,
-                    "traceback": None,
+                    "export_dir": str(export_dir),
+                    "artifact_base": str(artifact_base),
+                    "meta_base": str(meta_base),
+                    "meta": str(meta_base) + ".json",
                 }
             )
-    manifest["exports"] = exports
-    return exports
-
-
-def _ultralytics_command(manifest, entry):
-    argv = [
-        yolo_bin(),
-        manifest["task"],
-        "export",
-        f"model={entry['source_path']}",
-        f"format={entry['format']}",
-    ]
-    argv += [f"{key}={_fmt(value)}" for key, value in entry["args"].items()]
-    return argv
-
-
-def _summary(manifest, run_dir):
     return {
-        "id": manifest["id"],
-        "run_dir": str(run_dir),
-        "task": manifest["task"],
-        "project": manifest["project"],
-        "export_args": manifest["export_args"],
-        "formats": manifest["formats"],
-        "models": [
-            {
-                "name": model["name"],
-                "path": model["path"],
-                "sha256": model["sha256"][:12],
-                "params": model["params"],
-                "conv_act_counts": model["conv_act_counts"],
-            }
-            for model in manifest["models"]
-        ],
-        "exports": [
-            {
-                "model": entry["model"],
-                "format": entry["format"],
-                "args": entry["args"],
-                "ultralytics_command": " ".join(entry["ultralytics_command"]),
-            }
-            for entry in manifest["exports"]
-        ],
-        "warnings": manifest.get("warnings") or [],
+        "schema": EXPORT_SCHEMA,
+        "weights": weights_name,
+        "formats": formats,
+        "runs": runs,
+        "jobs": jobs,
+        "export_args": dict(shared),
+        "notes": conf.get("notes") or "",
+        "created_at": now(),
     }
 
 
-def _size_mb(value):
-    return f"{value / 1e6:.2f}" if isinstance(value, (int, float)) else "-"
-
-
-def _export_table_rows(manifest, include_run=False):
-    rows = []
-    models = {model["name"]: model for model in manifest.get("models") or []}
-    for entry in manifest.get("exports") or []:
-        model = models.get(entry.get("model"), {})
-        row = {
-            "model": entry.get("model", "?"),
-            "format": entry.get("format", "?"),
-            "status": entry.get("status", "?"),
-            "params": model.get("params", ""),
-            "act": "/".join(f"{k}:{v}" for k, v in (model.get("conv_act_counts") or {}).items()),
-            "source_sha256": (entry.get("source_sha256") or "")[:8],
-            "artifact": Path(entry["artifact"]).name if entry.get("artifact") else "-",
-            "kind": entry.get("artifact_kind") or "-",
-            "size_mb": _size_mb(entry.get("artifact_size")),
-            "artifact_sha256": (entry.get("artifact_sha256") or "")[:8],
-            "time_s": f"{entry['duration_s']:.2f}" if isinstance(entry.get("duration_s"), (int, float)) else "-",
-            "error": (entry.get("error") or "")[:120],
-        }
-        if include_run:
-            row = {"run": manifest.get("id", "?"), **row}
-        rows.append(row)
-    return rows
-
-
-def _cell(value):
-    return str(value).replace("|", "\\|").replace("\n", " ")
-
-
-def _export_markdown(rows, include_run=False):
-    headers = (["run"] if include_run else []) + [
-        "model",
-        "format",
-        "status",
-        "params",
-        "act",
-        "source_sha256",
-        "artifact",
-        "kind",
-        "size_mb",
-        "artifact_sha256",
-        "time_s",
-        "error",
-    ]
-    lines = [
-        "| " + " | ".join(headers) + " |",
-        "|" + "---|" * len(headers),
-    ]
-    for row in rows:
-        lines.append("| " + " | ".join(_cell(row[key]) for key in headers) + " |")
-    return "\n".join(lines)
-
-
-def _write_comparison(manifest, run_dir):
-    run_dir = Path(run_dir)
-    rows = _export_table_rows(manifest)
-    md_path = run_dir / "comparison.md"
-    csv_path = run_dir / "comparison.csv"
-    md_path.write_text(_export_markdown(rows) + "\n", encoding="utf-8")
-    with open(csv_path, "w", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(f, fieldnames=list(rows[0].keys()) if rows else [])
-        writer.writeheader()
-        writer.writerows(rows)
-    return {"markdown": str(md_path), "csv": str(csv_path)}
+def _summary(plan):
+    return {
+        "schema": plan["schema"],
+        "weights": plan["weights"],
+        "export_args": plan["export_args"],
+        "formats": plan["formats"],
+        "jobs": [
+            {
+                "run": job["run"],
+                "model": job["model"],
+                "format": job["format"],
+                "artifact": f"{job['artifact_base']}.<ext>",
+                "meta": job["meta"],
+                "args": job["args"],
+            }
+            for job in plan["jobs"]
+        ],
+    }
 
 
 def cmd_export(args):
@@ -364,196 +222,169 @@ def cmd_export(args):
     conf = load_yaml(conf_path)
     if not isinstance(conf, dict):
         sys.exit(f"ERROR: config must be a YAML mapping: {conf_path}")
-    manifest = build_export_manifest(conf, conf_path)
-    run_dir = Path(manifest["project"]) / manifest["id"]
-    exports = _build_exports(manifest)
-    for entry in exports:
-        entry["ultralytics_command"] = _ultralytics_command(manifest, entry)
+    plan = build_plan(conf, conf_path)
 
-    if any((run_dir / name).exists() for name in ("provenance", "artifacts", "logs", "comparison.md")):
-        sys.exit(f"ERROR: export dir already holds a run, refusing to overwrite: {run_dir}")
+    conflicts = []
+    for job in plan["jobs"]:
+        if Path(job["meta"]).exists():
+            conflicts.append(job["meta"])
+        if Path(job["meta_base"]).exists():
+            conflicts.append(job["meta_base"])
+        conflicts.extend(str(path) for path in _existing_export_outputs(job["artifact_base"]))
+    if conflicts:
+        sys.exit(
+            "ERROR: export output already exists, refusing to overwrite:\n  "
+            + "\n  ".join(sorted(set(conflicts)))
+        )
     if args.dry_run:
-        print(json.dumps(_summary(manifest, run_dir), indent=2, ensure_ascii=False))
+        print(json.dumps(_summary(plan), indent=2, ensure_ascii=False))
         return
 
-    (run_dir / "provenance" / "workers").mkdir(parents=True, exist_ok=True)
-    (run_dir / "artifacts").mkdir(parents=True, exist_ok=True)
-    (run_dir / "logs").mkdir(parents=True, exist_ok=True)
-    manifest_path = run_dir / "provenance" / "manifest.json"
-    copy_export_provenance(manifest, run_dir, conf_path)
-
-    for entry in exports:
-        stem = f"{entry['model']}__{entry['format']}"
-        job_path = run_dir / "provenance" / "workers" / f"{stem}.job.json"
-        result_path = run_dir / "provenance" / "workers" / f"{stem}.result.json"
-        log_path = run_dir / "logs" / f"{stem}.log"
-        artifact_dir = run_dir / "artifacts" / entry["model"] / entry["format"]
-        job = {
-            "model": entry["source_path"],
-            "task": manifest["task"],
-            "format": entry["format"],
-            "args": entry["args"],
-            "out": str(result_path),
-            "artifact_dir": str(artifact_dir),
-        }
-        write_json(job_path, job)
-
-        entry["status"] = "running"
-        entry["log"] = str(log_path)
-        entry["command"] = [sys.executable, str(Path(__file__).resolve()), "_one", str(job_path)]
-        write_json(manifest_path, manifest)
-
-        with open(log_path, "ab") as log:
-            log.write(("$ " + " ".join(entry["command"]) + "\n").encode())
-            log.flush()
+    results = []
+    for job in plan["jobs"]:
+        export_dir = Path(job["export_dir"])
+        export_dir.mkdir(parents=True, exist_ok=True)
+        meta_path = Path(job["meta"])
+        with tempfile.NamedTemporaryFile("w", suffix=".job.json", prefix=".tmp-", dir=export_dir, delete=False) as tmp:
+            job_path = Path(tmp.name)
+            json.dump(job, tmp, ensure_ascii=False)
+            tmp.write("\n")
+        command = [sys.executable, str(Path(__file__).resolve()), "_one", str(job_path)]
+        try:
+            proc = subprocess.run(command, check=False)
+            code = proc.returncode
+        except OSError as exc:
+            write_json(
+                meta_path,
+                {
+                    "schema": EXPORT_SCHEMA,
+                    "status": "failed",
+                    "run": job["run"],
+                    "model": job["model"],
+                    "format": job["format"],
+                    "args": job["args"],
+                    "error": f"OSError: {exc}",
+                },
+            )
+            code = 127
+        finally:
             try:
-                proc = subprocess.run(entry["command"], check=False, stdout=log, stderr=subprocess.STDOUT)
-                code = proc.returncode
-            except OSError as exc:
-                log.write(f"ERROR: {exc}\n".encode())
-                code = 127
-
-        payload = None
-        if result_path.is_file():
+                job_path.unlink()
+            except FileNotFoundError:
+                pass
+        meta = None
+        if meta_path.is_file():
             try:
-                payload = json.loads(result_path.read_text(encoding="utf-8"))
+                meta = json.loads(meta_path.read_text(encoding="utf-8"))
             except json.JSONDecodeError:
-                payload = None
-        if payload is None:
-            entry["status"] = "failed"
-            entry["error"] = f"worker exited {code} without a valid result"
-        elif code == 0 and payload.get("status") == "ok":
-            entry["status"] = "ok"
-            entry["artifact"] = payload.get("artifact")
-            entry["artifact_kind"] = payload.get("kind")
-            entry["artifact_size"] = payload.get("size")
-            entry["artifact_sha256"] = payload.get("sha256")
-            entry["artifact_files"] = payload.get("files")
-            entry["duration_s"] = payload.get("duration_s")
-            entry["error"] = None
+                meta = None
+        if meta is None:
+            results.append(
+                {
+                    "run": job["run"],
+                    "format": job["format"],
+                    "status": "failed",
+                    "error": f"worker exited {code} without a valid metadata file",
+                }
+            )
         else:
-            entry["status"] = "failed"
-            entry["error"] = payload.get("error") or f"worker exited {code}"
-            if payload.get("traceback"):
-                entry["traceback"] = payload["traceback"]
-        write_json(manifest_path, manifest)
+            meta["status"] = "ok" if code == 0 and meta.get("status") == "ok" else "failed"
+            if meta["status"] != "ok" and not meta.get("error"):
+                meta["error"] = f"worker exited {code}"
+            results.append(meta)
 
-    ok = sum(1 for entry in exports if entry["status"] == "ok")
-    failed = len(exports) - ok
-    manifest["status"] = "completed" if failed == 0 else ("partial" if ok else "failed")
-    manifest["finished_at"] = now()
-    manifest["checks"] = {
-        "models": len(manifest["models"]),
-        "formats": len(manifest["formats"]),
-        "artifacts_total": len(exports),
-        "artifacts_ok": ok,
-        "artifacts_failed": failed,
-    }
-    manifest["comparison"] = _write_comparison(manifest, run_dir)
-    write_json(manifest_path, manifest)
-
-    print(_export_markdown(_export_table_rows(manifest)))
-    print(
-        json.dumps(
-            {
-                "id": manifest["id"],
-                "run_dir": str(run_dir),
-                "status": manifest["status"],
-                "checks": manifest["checks"],
-                "manifest": str(manifest_path),
-                "comparison": manifest["comparison"],
-            },
-            indent=2,
-            ensure_ascii=False,
-        )
-    )
-    sys.exit(0 if manifest["status"] == "completed" else 1)
+    ok = sum(1 for item in results if item.get("status") == "ok")
+    print_markdown = [
+        {
+            "run": Path(item.get("run", "")).name,
+            "format": item.get("format", ""),
+            "status": item.get("status", ""),
+            "artifact": Path(item["artifact"]).name if item.get("artifact") else "-",
+            "kind": item.get("kind", "-"),
+            "size_mb": f"{item['size'] / 1e6:.2f}" if isinstance(item.get("size"), (int, float)) else "-",
+            "sha256": (item.get("sha256") or "")[:8],
+            "error": (item.get("error") or "")[:120],
+        }
+        for item in results
+    ]
+    headers = ["run", "format", "status", "artifact", "kind", "size_mb", "sha256", "error"]
+    lines = ["| " + " | ".join(headers) + " |", "|" + "---|" * len(headers)]
+    for row in print_markdown:
+        lines.append("| " + " | ".join(str(row[key]).replace("|", "\\|") for key in headers) + " |")
+    print("\n".join(lines))
+    status = "completed" if ok == len(results) else "partial" if ok else "failed"
+    print(json.dumps({"status": status, "jobs": len(results), "ok": ok}, indent=2))
+    sys.exit(0 if ok == len(results) else 1)
 
 
 def cmd_export_worker(args):
-    """One isolated export process; writes artifact metadata JSON for the orchestrator."""
     job_path = Path(args.job).resolve()
     job = json.loads(job_path.read_text(encoding="utf-8"))
-    out = Path(job["out"])
-    artifact_dir = Path(job["artifact_dir"])
-    artifact_dir.parent.mkdir(parents=True, exist_ok=True)
-    workdir = Path(tempfile.mkdtemp(prefix=f".export-{job['format']}-", dir=artifact_dir.parent))
+    export_dir = Path(job["export_dir"])
+    export_dir.mkdir(parents=True, exist_ok=True)
+    meta_path = Path(job["meta"])
+    workdir = Path(tempfile.mkdtemp(prefix=".tmp-export-", dir=export_dir))
+    started = time.monotonic()
     try:
         from ultralytics import YOLO
 
         source = Path(job["model"])
         local_model = workdir / source.name
         shutil.copy2(source, local_model)
-        started = time.monotonic()
         exported = Path(YOLO(str(local_model), task=job["task"]).export(format=job["format"], **job["args"]))
         duration_s = time.monotonic() - started
         if not exported.exists():
             raise RuntimeError(f"export did not produce an artifact: {exported}")
-
-        artifact_dir.mkdir(parents=True, exist_ok=True)
-        target = artifact_dir / exported.name
+        artifact_base = Path(job["artifact_base"])
+        if exported.is_dir():
+            target = Path(job["meta_base"])
+        else:
+            target = Path(f"{artifact_base}{exported.suffix}")
         if target.exists():
             raise RuntimeError(f"artifact already exists: {target}")
         shutil.move(str(exported), str(target))
         info = artifact_fingerprint(target)
-        payload = {"status": "ok", "artifact": str(target), **info, "duration_s": round(duration_s, 3)}
+        payload = {
+            "schema": EXPORT_SCHEMA,
+            "status": "ok",
+            "run": job["run"],
+            "model": job["model"],
+            "model_sha256": job["model_sha256"],
+            "format": job["format"],
+            "args": job["args"],
+            "artifact": str(target),
+            "duration_s": round(duration_s, 3),
+            "created_at": now(),
+            "environment": environment_fingerprint(),
+            **info,
+        }
     except Exception as exc:
         payload = {
+            "schema": EXPORT_SCHEMA,
             "status": "failed",
+            "run": job.get("run"),
+            "model": job.get("model"),
+            "model_sha256": job.get("model_sha256"),
+            "format": job.get("format"),
+            "args": job.get("args"),
             "error": f"{type(exc).__name__}: {exc}",
             "traceback": traceback.format_exc()[-4000:],
+            "created_at": now(),
         }
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
-    write_json(out, payload)
+    write_json(meta_path, payload)
     sys.exit(0 if payload["status"] == "ok" else 1)
-
-
-def cmd_export_report(args):
-    manifests = []
-    for root in args.roots:
-        for path in sorted(Path(root).expanduser().resolve().rglob("provenance/manifest.json")):
-            try:
-                manifest = json.loads(path.read_text(encoding="utf-8"))
-            except json.JSONDecodeError:
-                continue
-            if manifest.get("schema") == EXPORT_SCHEMA:
-                manifests.append(manifest)
-    if not manifests:
-        sys.exit(f"no {EXPORT_SCHEMA} manifest found under: {', '.join(args.roots)}")
-
-    rows = []
-    for manifest in sorted(manifests, key=lambda x: (x.get("created_at") or "", x.get("id") or "")):
-        rows += _export_table_rows(manifest, include_run=True)
-    out = _export_markdown(rows, include_run=True)
-    if args.out:
-        out_path = Path(args.out)
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-        out_path.write_text(out + "\n", encoding="utf-8")
-    if args.csv:
-        csv_path = Path(args.csv)
-        csv_path.parent.mkdir(parents=True, exist_ok=True)
-        with open(csv_path, "w", newline="", encoding="utf-8") as f:
-            writer = csv.DictWriter(f, fieldnames=list(rows[0].keys()) if rows else [])
-            writer.writeheader()
-            writer.writerows(rows)
-    print(out)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    p = sub.add_parser("run", help="export multiple checkpoints to multiple formats")
+    p = sub.add_parser("run", help="export every configured run and format")
     p.add_argument("conf")
     p.add_argument("--dry-run", action="store_true")
     p.set_defaults(func=cmd_export)
-
-    p = sub.add_parser("report", help="markdown table of recorded export runs")
-    p.add_argument("roots", nargs="+")
-    p.add_argument("-o", "--out")
-    p.add_argument("--csv")
-    p.set_defaults(func=cmd_export_report)
 
     p = sub.add_parser("_one", help="internal one-model one-format export worker")
     p.add_argument("job")

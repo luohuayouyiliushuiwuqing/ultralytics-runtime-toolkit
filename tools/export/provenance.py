@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Ultralytics 🚀 AGPL-3.0 License - https://ultralytics.com/license
-"""Provenance helpers shared by the standalone export/v1 tool.
+"""Provenance helpers shared by the standalone export/v2 tool.
 
 These helpers live under tools/export so export has no dependency on training or validation.
 """
