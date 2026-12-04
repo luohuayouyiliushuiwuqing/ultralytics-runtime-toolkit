@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Ultralytics 🚀 AGPL-3.0 License - https://ultralytics.com/license
-"""Provenance helpers shared by the standalone val/v1 tool.
+"""Provenance helpers shared by the standalone val/v2 tool.
 
 These helpers live under tools/val so validation has no dependency on tools/training.
 """
@@ -71,6 +71,21 @@ def load_yaml(path):
 
         with open(path, encoding="utf-8") as f:
             return yaml.safe_load(f) or {}
+
+
+def save_yaml(path, data):
+    """Write YAML through ultralytics when available, else PyYAML."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        from ultralytics.utils import YAML
+
+        YAML.save(path, data)
+    except ImportError:
+        import yaml
+
+        with open(path, "w", encoding="utf-8") as f:
+            yaml.safe_dump(data, f, sort_keys=False, allow_unicode=True)
 
 
 def write_json(path, obj):
