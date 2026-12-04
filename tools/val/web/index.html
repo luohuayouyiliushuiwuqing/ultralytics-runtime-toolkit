@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ultralytics Val UI</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand">Val<span>UI</span></div>
+      <nav>
+        <button class="nav-btn active" data-view="runs">Runs</button>
+        <button class="nav-btn" data-view="new">New Val</button>
+        <button class="nav-btn" data-view="results">Results</button>
+      </nav>
+      <div class="sidebar-foot">
+        <label>扫描根目录</label>
+        <select id="root-select"></select>
+        <button id="refresh-btn" class="secondary">刷新</button>
+        <div id="roots-info" class="muted small"></div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div>
+          <h1>Validation 管理</h1>
+          <p class="muted">按数据集分组，批量验证，结果写回 run 的 val/</p>
+        </div>
+        <div class="top-actions">
+          <span id="selected-pill" class="pill">已选 0</span>
+        </div>
+      </header>
+
+      <section id="runs-view" class="view active">
+        <div class="section-head">
+          <h2>训练 Runs</h2>
+          <div class="filters">
+            <input id="run-search" placeholder="搜索 model / dataset / run...">
+            <label class="check"><input type="checkbox" id="only-ready"> 只看有 best.pt</label>
+          </div>
+        </div>
+        <div id="runs-message" class="message"></div>
+        <div id="groups" class="groups"></div>
+      </section>
+
+      <section id="new-view" class="view">
+        <div class="section-head">
+          <h2>新建验证</h2>
+          <p class="muted">同一数据集才能进入同一组对比</p>
+        </div>
+        <div class="new-layout">
+          <div class="panel">
+            <h3>已选 Runs</h3>
+            <div id="selection-list" class="selection-list"></div>
+            <div class="form-grid">
+              <label>模式
+                <select id="mode">
+                  <option value="dataset">数据集自带 val split</option>
+                  <option value="custom">用户提供验证集</option>
+                </select>
+              </label>
+              <label id="val-data-row" class="hidden span-2">验证集路径
+                <input id="val-data" placeholder="/data/datasets/custom 或 .../data.yaml">
+                <span class="hint">目录需包含 images/ 和 labels/</span>
+              </label>
+              <label>profile
+                <input id="profile" placeholder="留空自动：dataset-val / custom-<name>">
+              </label>
+              <label>输出 out
+                <input id="out" placeholder="/data/val-comparisons/uavqc">
+              </label>
+              <label>split
+                <select id="split"><option>val</option><option>train</option><option>test</option></select>
+              </label>
+              <label>imgsz
+                <input id="imgsz" value="640" placeholder="640 或 480,640">
+              </label>
+              <label>batch
+                <input id="batch" type="number" value="16" min="1">
+              </label>
+              <label>device
+                <input id="device" value="0" placeholder="0 / cpu">
+              </label>
+              <label>workers
+                <input id="workers" type="number" value="8" min="0">
+              </label>
+              <label>conf
+                <input id="conf" type="number" value="0.001" step="0.001">
+              </label>
+              <label>iou
+                <input id="iou" type="number" value="0.7" step="0.01">
+              </label>
+            </div>
+            <div class="actions">
+              <button id="preflight-btn" class="secondary">预检</button>
+              <button id="start-btn">开始验证</button>
+            </div>
+          </div>
+          <div class="panel">
+            <h3>预检 / 任务</h3>
+            <div id="job-panel" class="job-panel">
+              <div class="job-line"><span id="job-status" class="badge">未启动</span><button id="cancel-btn" class="secondary hidden">取消</button></div>
+              <pre id="job-log" class="log">等待预检或任务...</pre>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="results-view" class="view">
+        <div class="section-head">
+          <h2>验证结果</h2>
+          <div class="filters">
+            <input id="results-out" placeholder="验证 out 目录；留空自动找最新 summary.json">
+            <button id="load-results" class="secondary">加载</button>
+          </div>
+        </div>
+        <div id="results-message" class="message"></div>
+        <div id="results-status" class="status-line"></div>
+        <div id="results-groups" class="groups"></div>
+      </section>
+    </main>
+  </div>
+
+  <dialog id="run-dialog">
+    <div class="dialog-head">
+      <h3 id="run-dialog-title">Run</h3>
+      <button id="run-dialog-close" class="icon-btn">×</button>
+    </div>
+    <pre id="run-dialog-body" class="log"></pre>
+  </dialog>
+  <div id="toast" class="toast"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

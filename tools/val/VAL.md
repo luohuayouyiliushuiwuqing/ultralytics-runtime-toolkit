@@ -1,51 +1,45 @@
-# Ultralytics 多模型验证规范 (val/v1)
+# Ultralytics 多模型验证规范 (val/v2)
 
-目标：在同一数据版本、同一 split、同一组验证参数下批量验证多个 `.pt`，
-输出可比较的 `manifest.json` 和对比表。每个模型独立进程运行，单模型失败不会中断整批。
+目标：给定多个训练 run 目录，按**原始数据集**分组，在同一数据条件下验证同组模型，
+把每个模型的结果写回各自 run，并输出组内对比表。
+数据集只使用配置文件，不复制图片和标签。
 
-> 本规范只负责**验证**，入口是独立的 [`val.py`](val.py)。
-> 训练规范见 [`../training/SPEC.md`](../training/SPEC.md) 与 `../training/train.py`；
-> 验证不会重新训练或修改权重。
+> 入口：[`val.py`](val.py)。训练见 [`../training/SPEC.md`](../training/SPEC.md)，
+> 导出见 [`../export/EXPORT.md`](../export/EXPORT.md)。
 
-## 1. 硬性规则
+## 1. Run 约定
 
-1. **同一批只允许一套数据与验证参数。**
-   - 所有模型共用 `data`、`split`、`imgsz`、`batch`、`conf`、`iou`、`device` 等 `val` 参数。
-   - 不允许在单个模型上覆盖这些参数；需要不同参数时，建新的 `id`。
-2. **模型必须是 `.pt`。**
-   - manifest 为每个模型记录 `sha256`、参数量、Conv 激活构成和 checkpoint 内嵌 `nc`（若有）。
-3. **模型名必须唯一且可用于目录名。**
-   - 规则同训练 `id`：`[A-Za-z0-9][A-Za-z0-9._-]*`。
-4. **禁止覆盖已有 val 目录。**
-   `project/id` 已存在 `provenance/`、`models/`、`logs/` 或 `comparison.md` 时直接报错。
-5. **失败不静默。**
-   - 单个模型异常时记为 `status: failed` 并保存日志/traceback，其余模型继续。
-   - 全部成功 `status: completed`；部分成功 `partial`；全部失败 `failed`。后两者退出码为 `1`。
-6. **必须留下完整 provenance。**
-   - `provenance/manifest.json`、`provenance/data.yaml`、`provenance/val.yaml`，
-     以及每个模型的 worker 结果。
-7. **对比表只用于同条件比较。**
-   - 同一 `id` 内的模型天然共用数据与参数；跨 `id` 比较前，先确认 `dataset.data_yaml_sha256`、
-     `dataset.split_fingerprint`、`split` 和 `val_args` 一致。
-8. **速度指标要单独看。**
-   `infer_ms` 受设备、batch、精度影响，只在同设备同 batch 下横向比较。
+验证工具直接读取训练 run，不再手工列模型路径：
 
-## 2. 配置格式
+- 模型：`<run>/weights/best.pt`
+- 训练 manifest：`<run>/provenance/manifest.json`，兼容 `<run>/manifest.json`
+- 数据集配置：优先使用 manifest 中的原始 `data.yaml`；原文件缺失时使用
+  `<run>/provenance/data.yaml` 加 manifest 中的绝对 `dataset.root`
+- 不复制图片、标签或数据集目录
+
+## 2. 分组规则
+
+1. 以 manifest 中 `dataset.root`（缺省为 `data.yaml` 父目录）的绝对路径作为数据集主键。
+2. 同一 root 下，`split_fingerprint` 或类别表不一致时直接报错，不混合比较；
+   `data_yaml` 路径和 sha256 作为溯源信息保留。
+3. 同一组内模型名必须唯一；不同数据集分别输出对比结果。
+4. 只有同一组内的模型才允许横向比较。
+
+## 3. 配置格式
 
 完整示例见 [`configs/val.example.yaml`](configs/val.example.yaml)。
 
-```yaml
-id: uavqc__val__20261130-1600
-task: detect                       # detect | segment | classify | pose | obb
-data: /data/datasets/uavqc/data.yaml
-split: val                         # train | val | test
-project: /data/val-runs            # val 根目录；相对路径按配置文件目录解析
+### 3.1 使用数据集自带验证集
 
-models:
-  - name: yolov8n_relu
-    path: /data/runs/g01__yolov8n__relu__uavqc__base/weights/best.pt
-  - name: yolov8n_silu
-    path: /data/runs/g01__yolov8n__silu__uavqc__base/weights/best.pt
+```yaml
+runs:
+  - /data/runs/run_yolov8n_relu
+  - /data/runs/run_yolov8n_silu
+
+mode: dataset
+split: val
+profile: dataset-val
+out: /data/val-comparisons/uavqc
 
 val:
   imgsz: 640
@@ -54,118 +48,137 @@ val:
   workers: 8
   conf: 0.001
   iou: 0.7
-  plots: true
-  save_json: false
 ```
 
-`models` 也支持映射写法：
+### 3.2 用户提供验证集
+
+`val_data` 支持两种形式：
 
 ```yaml
-models:
-  yolov8n_relu: /data/runs/.../weights/best.pt
-  yolov8n_silu: /data/runs/.../weights/best.pt
+mode: custom
+val_data: /data/datasets/uavqc_custom/data.yaml
 ```
+
+或：
+
+```yaml
+mode: custom
+val_data: /data/datasets/uavqc_custom
+```
+
+工具会把配置中的相对 `path` 转为绝对路径，并在缺少 `train` 键时补成验证 split
+（Ultralytics 要求）。第二种目录必须包含：
+
+```text
+uavqc_custom/
+├── images/
+└── labels/
+```
+
+工具会生成临时验证配置，`path` 指向该目录，`train`/`val` 都指向 `images`，
+类别名取原数据集；不复制图片和标签。
 
 | 字段 | 必填 | 说明 |
 |---|---|---|
-| `id` | 是 | val 批次名，同时是目录名 |
-| `task` | 否 | 默认 `detect` |
-| `data` | 是 | 所有模型共用的 `data.yaml` |
-| `split` | 否 | 默认 `val`；必须是 `train/val/test` 且有可解析图片 |
-| `project` | 否 | 输出根目录，默认 `/data/val-runs` |
-| `models` | 是 | 模型列表或 `name: path` 映射；每个 `path` 必须是 `.pt` |
-| `val` | 否 | 原样传给 `model.val()` 的参数 |
+| `runs` | 是 | 训练 run 目录列表 |
+| `mode` | 否 | `dataset`（默认）或 `custom` |
+| `split` | 否 | 默认 `val`；`train/val/test` |
+| `profile` | 否 | 输出子目录名；默认 `dataset-<split>` 或 `custom-<name>` |
+| `out` | 是 | 组内对比结果根目录 |
+| `val_data` | custom 时必填 | `data.yaml` 或包含 `images/`、`labels/` 的父目录 |
+| `val` | 否 | 传给 `model.val()` 的参数 |
 | `notes` | 否 | 人工说明 |
 
-`val` 段中不允许出现 `model/data/project/name/split/task/exist_ok/save_dir`，这些由工具接管。
-模型条目支持可选的 `notes`。
+`val` 中不允许出现 `model/data/project/name/split/task/exist_ok/save_dir/plots`，
+这些由工具接管；`plots` 固定为 `true`，用于生成默认验证图像和指标图。
 
-## 3. 输出目录
+## 4. 输出目录
 
+每个模型的结果写回各自 run：
+
+```text
+<run>/val/<profile>/<model>/
+├── metrics.json
+├── metrics.csv
+├── result.json
+├── job.json
+├── console.log
+├── confusion_matrix.png
+├── PR_curve.png
+├── F1_curve.png
+├── val_batch0_labels.jpg
+└── val_batch0_pred.jpg
 ```
-<project>/<id>/
-├── provenance/
-│   ├── manifest.json          # 唯一权威记录（val/v1）
-│   ├── data.yaml              # 数据定义副本
-│   ├── val.yaml               # 本次配置副本
-│   └── workers/
-│       ├── <name>.job.json    # worker 输入
-│       └── <name>.result.json # worker 指标/错误
-├── models/<name>/             # ultralytics val 输出（混淆矩阵、曲线等）
-├── logs/<name>.log            # 单模型控制台日志
-├── comparison.md
-└── comparison.csv
+
+组内对比写到 `out`：
+
+```text
+<out>/
+├── summary.json
+├── _prepared/<group>/...          # 运行时 data.yaml（绝对路径），不复制数据
+└── <group>/
+    ├── group.json
+    ├── summary.json
+    ├── comparison.md
+    └── comparison.csv
 ```
 
-## 4. manifest.json
-
-顶层字段：
-
-| 字段 | 内容 |
-|---|---|
-| `schema` | 固定 `val/v1` |
-| `id` / `task` / `split` / `status` | 批次身份与结果 |
-| `project` / `config` / `config_sha256` | 输出目录、配置路径与 sha256 |
-| `dataset` | `data_yaml_sha256`、`classes`、`splits`、`split_fingerprint` |
-| `val_args` | 所有模型共用的验证参数 |
-| `environment` | ultralytics/torch/CUDA/Python/GPU、仓库 commit 与 dirty 状态 |
-| `models` | 每个模型的指纹、metrics、speed、状态与日志 |
-| `checks` | `data_matches`、模型总数/成功数/失败数 |
-| `comparison` | `comparison.md` / `comparison.csv` 路径 |
-
-`models[]` 中每个条目包含：
-
-- `name` / `path` / `sha256` / `params` / `conv_act_counts` / `embedded_nc`
-- `status`：`pending` / `running` / `ok` / `failed`
-- `metrics`：Ultralytics `results_dict` 的有限浮点值
-- `speed`：`preprocess` / `inference` / `loss` / `postprocess`
-- `save_dir` / `log` / `command` / `ultralytics_command`
-- `error` / `traceback`（仅失败时）
+默认验证图由 Ultralytics `plots=True` 生成。
+额外的全量预测图留给后续 UI 生成，不在本工具默认输出。
 
 ## 5. 对比表
 
-`comparison.md` 和 `comparison.csv` 的列：
+`comparison.md` / `comparison.csv` 列：
 
-```
-model, status, sha256, params, act, mAP50-95, mAP50, precision, recall, top1, infer_ms, error
+```text
+run, model, status, params, act, mAP50-95, mAP50, precision, recall,
+top1, infer_ms, save_dir, error
 ```
 
-- 检测/OBB 使用 `(B)`，分割使用 `(M)`，姿态使用 `(P)`；这是 Ultralytics 的指标键约定。
+- 检测/OBB 使用 `(B)`，分割 `(M)`，姿态 `(P)`。
 - 分类使用 `top1`，mAP 列为 `-`。
 - 失败模型保留在表中，`error` 给出原因。
+- `infer_ms` 只用于同设备、同 batch 的横向比较。
 
-`val.py report` 可把多个 val 批次汇总成一张表，额外带 `run` 列。
+## 6. 失败与覆盖
 
-## 6. 流程
+- 单个模型失败记为 `failed`，其余模型继续。
+- 全部成功 `completed`；部分成功 `partial`；全部失败 `failed`。后两者退出码为 `1`。
+- 目标 `<run>/val/<profile>` 或 `<out>/<group>` 已存在时直接报错，不覆盖。
+
+## 7. 流程
 
 ```bash
 PY=/path/to/venv/bin/python
 
-# 1) 预检：校验配置、数据 split、每个 checkpoint 指纹，打印命令，不创建目录
+# 预检：检查 run、数据分组、验证集、输出冲突，不创建目录
 $PY tools/val/val.py run tools/val/configs/xxx-val.yaml --dry-run
 
-# 2) 批量验证；每个模型一个独立进程
+# 验证：结果写回各 run 的 val/，组内对比写到 out
 $PY tools/val/val.py run tools/val/configs/xxx-val.yaml
-
-# 3) 查看单个批次的对比表
-cat /data/val-runs/<id>/comparison.md
-
-# 4) 汇总多个 val 批次
-$PY tools/val/val.py report /data/val-runs -o val-report.md --csv val-report.csv
 ```
 
-## 7. 验收
+## 8. 验收
 
-- [ ] `manifest.status == "completed"`
-- [ ] `checks.data_matches == true`
-- [ ] `checks.models_failed == 0`
-- [ ] 每个模型都有 `metrics` 和 `speed`
-- [ ] 对比表与 manifest 使用同一 `id`
-- [ ] 跨批次比较前确认数据和 `val_args` 一致
-- [ ] 引用速度指标时注明设备和 batch
+- [ ] 同一组内所有 run 的数据路径、`data_yaml_sha256`、`split_fingerprint` 一致
+- [ ] 每个模型目录都有 `metrics.json`、`metrics.csv` 和默认验证图
+- [ ] `summary.status == "completed"`
+- [ ] `comparison.md/csv` 与 run 内结果一致
+- [ ] 未复制数据集图片或标签
 
-## 8. 与训练规范的关系
+## 9. Web UI
 
-`val/v1` 只验证已有权重，不产生新权重，也不改变训练 manifest。
-训练使用 [`../training/SPEC.md`](../training/SPEC.md) 的 `train/v1`；训练后的多模型验证使用本规范。
-部署导出使用 [`../export/EXPORT.md`](../export/EXPORT.md) 的 `export/v1`。
+本地管理页面：
+
+```bash
+$PY tools/val/server.py --root /data/runs --root /data/val-comparisons --port 8765
+```
+
+打开 `http://127.0.0.1:8765/`。页面提供：
+
+- Runs：按数据集分组查看 run、模型参数、git/版本、已有 val/export。
+- New Val：勾选同数据集 run，选择 `dataset` / `custom` 模式，预检并启动验证。
+- Job：查看 `val.py` 实时日志和任务状态。
+- Results：查看组内对比表、mAP 柱状图、confusion matrix、PR/F1 曲线和验证批次图。
+
+UI 只调用固定 `val.py run` 命令，不执行任意 shell；`--root` 同时作为文件服务白名单。
