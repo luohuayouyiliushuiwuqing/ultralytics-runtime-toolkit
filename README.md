@@ -9,3 +9,4 @@
   和本地 Web UI `server.py`。
 - [`tools/export/`](tools/export/EXPORT.md)：run 内平铺导出规范 `export/v2` 与独立入口 `export.py`。
 - [`tools/data-tools/`](tools/data-tools/README.md)：统一数据工具（CLI + Web UI），含数据集清洗/划分/增强、视频抽帧、画框、前景合成、压缩上传。
+- [`tools/webui/`](tools/webui/README.md)：FastAPI + Vue 统一工作台，汇总模型、训练、验证、导出可视化。
