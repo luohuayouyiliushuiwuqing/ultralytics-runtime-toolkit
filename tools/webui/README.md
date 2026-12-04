@@ -15,7 +15,7 @@
 已合并的独立 UI（后端逻辑仍以模块方式复用，不再单独起服务）：
 
 - **Val UI**（原 `tools/val/server.py`）：run 分组选择、预检、验证任务提交/轮询/取消、结果查看
-- **Data Tools UI**（原 `tools/data-tools/server.py`）：数据集扫描、26 种处理操作、任务日志、目录浏览
+- **Data Tools UI**（原 `tools/data-tools/server.py`）：数据集扫描、24 种处理操作、任务日志、目录浏览
 - **Blueprint 编辑器**（原 `blueprint.py serve`）：SVG 蓝图画布、节点编辑/插入/删除、撤销重做、
   激活/nc/imgsz 控制、形状重算、内部结构展开、YAML 保存/导出
 
