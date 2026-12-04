@@ -1,0 +1,62 @@
+# Autotune MVP config. Paths are resolved relative to this file.
+# See ../AUTOTUNE.md for the design and ../autotune.py for the implementation.
+
+run:
+  name: uavqc_autotune
+  output_dir: /data/autotune
+  resume: true
+  lock: true
+
+trainer:
+  kind: ultralytics
+  task: detect
+  model: yolo11n.yaml
+  data: /data/datasets/uavqc/data.yaml
+  imgsz: 640
+  device: 0
+  probe_epochs: 2
+  # 0 skips the final confirmation run; set e.g. 10 to enable it.
+  confirm_epochs: 0
+  seed: 0
+  base_args:
+    optimizer: auto
+    cos_lr: true
+    close_mosaic: 20
+    deterministic: true
+
+search:
+  batch:
+    mode: candidates
+    candidates: [64, 96, 128, 160, 192, 256, 320, 384, 448, 512, 640]
+    mem_limit_ratio: 0.92
+    throughput_plateau_ratio: 0.03
+  workers:
+    candidates: [4, 8, 12, 16]
+    throughput_ratio: 0.98
+    gpu_util_target: 0.95
+    cpu_limit_pct: 85
+  cache:
+    modes: [false, disk]
+    gain_threshold: 0.10
+    min_free_disk_gib: 30
+  amp:
+    candidates: [true]
+
+monitor:
+  gpu_interval_s: 1
+  host_interval_s: 1
+  gpu_temp_limit_c: 85
+  host_ram_reserve_gib: 8
+  probe_timeout_s: 1800
+  # Refuse to start real probes when nvidia-smi reports other compute apps.
+  require_gpu_idle: true
+
+decision:
+  require_no_oom: true
+  require_exit_zero: true
+  prefer_smaller_on_tie: true
+
+record:
+  keep_probe_weights: false
+  write_summary_md: true
+  write_summary_png: false

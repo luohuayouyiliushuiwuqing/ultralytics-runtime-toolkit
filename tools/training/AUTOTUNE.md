@@ -1,14 +1,34 @@
 # 通用 YOLO 训练参数自动压力测试方案
 
-> 状态：设计稿，尚未实现。
+> 状态：设计稿 + MVP 已实现，入口见 [autotune.py](autotune.py)。
 >
-> 本方案面向通用 YOLO 训练框架；在本项目落地时，Ultralytics 适配器应优先复用
-> [train.py](train.py) 的预检、命令构造和 provenance 记录，避免另起一套训练产物格式。
-> 第一阶段建议只做单卡 + Ultralytics + 固定候选列表的 MVP，再扩展多卡和自动二分。
+> 当前 MVP 支持 Ultralytics 或自定义命令模板、candidates 模式的 batch/workers/cache/amp
+> 探针、GPU/主机监控、判定、summary/decision、断点续跑和并发锁。
+> 尚未实现：batch auto 二分、多卡 DDP 感知、Web UI 页面。
+> 真实 run 默认会检查 GPU 是否被其他进程占用；忙时拒绝启动，除非 device=cpu/mps
+> 或显式传 --allow-busy-gpu。
 >
 > 相关规范：[SPEC.md](SPEC.md)（单次训练，train/v1）。
 
 目标：不绑定具体模型、数据集和硬件，输入一份配置即可自动完成 batch、workers、cache、AMP 等参数的探测、判定和记录。
+
+## 0. 快速开始
+
+    # 只打印计划，不训练
+    python tools/training/autotune.py plan tools/training/configs/autotune.example.yaml
+
+    # 预检并打印将执行的探针，不创建 run 目录
+    python tools/training/autotune.py run tools/training/configs/autotune.example.yaml --dry-run
+
+    # 真正运行探针（会启动短训练，请确认 GPU 空闲）
+    python tools/training/autotune.py run tools/training/configs/autotune.example.yaml
+
+    # 查看已有结果
+    python tools/training/autotune.py report /data/autotune/uavqc_autotune
+
+输出目录包含 run_manifest.json、state.json、probes.jsonl、decision.json、summary.md
+和 probes/<stage>/<probe_id>/。每个探针目录保留命令、日志、results.csv 以及
+GPU/host 采样 CSV。
 
 ## 1. 设计原则
 
