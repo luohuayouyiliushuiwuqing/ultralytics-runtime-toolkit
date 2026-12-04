@@ -1,6 +1,8 @@
 
 const DATA = __MODEL_JSON__;
 const MODS = DATA.modules;
+const KIND = DATA.kind === 'onnx' ? 'onnx' : 'yaml';
+const IS_ONNX = KIND === 'onnx';
 const $ = (s) => document.querySelector(s);
 const NS = 'http://www.w3.org/2000/svg';
 const SCALES = {
@@ -26,7 +28,7 @@ let hist = [], future = [];
 let stale = false;
 let ncVal = DATA.meta.nc == null ? null : Number(DATA.meta.nc);
 let ncTouched = false;
-let imgsz = Number(DATA.meta.imgsz) || 640;
+let imgsz = IS_ONNX ? 0 : (Number(DATA.meta.imgsz) || 640);
 let expansions = {};
 let lastLayout = null;
 const ACTS = ['nn.SiLU()', 'nn.ReLU()', 'nn.LeakyReLU(0.1)', 'nn.GELU()', 'nn.Mish()', 'nn.Hardswish()', 'nn.ReLU6()'];
@@ -38,6 +40,8 @@ const PALETTE = [
   ['SPPF', '#60a5fa'], ['SPP', '#60a5fa'], ['Attention', '#60a5fa'],
   ['Concat', '#facc15'], ['Upsample', '#4ade80'], ['Resize', '#4ade80'],
   ['Detect', '#eab308'], ['Segment', '#eab308'], ['Pose', '#eab308'], ['OBB', '#eab308'], ['Classify', '#eab308'],
+  ['MaxPool', '#38bdf8'], ['Sigmoid', '#a78bfa'], ['Softmax', '#a78bfa'], ['MatMul', '#f472b6'],
+  ['Add', '#94a3b8'], ['Mul', '#94a3b8'], ['Split', '#94a3b8'], ['Slice', '#94a3b8'], ['Transpose', '#94a3b8'],
 ];
 function colorOf(mod) {
   for (const [k, c] of PALETTE) if (mod === k || mod.includes(k)) return c;
@@ -62,7 +66,7 @@ function nodeH(i) { return Math.max(H, expHeight(i)); }
 function pinPositions(pos) {
   const last = nodes.length - 1;
   nodes.forEach((n, i) => {
-    if (i !== last && n.pos && pos[i]) pos[i] = { ...pos[i], x: n.pos.x, y: n.pos.y };
+    if ((IS_ONNX || i !== last) && n.pos && pos[i]) pos[i] = { ...pos[i], x: n.pos.x, y: n.pos.y };
   });
   return pos;
 }
@@ -162,15 +166,47 @@ function archLayout() {
   }
   return { pos, arch: { last, anchors, labels, detectX, groups, backbone, fpn: fpnSorted, pan: panSorted, edgeD } };
 }
+function onnxLayout() {
+  const n = nodes.length;
+  const depth = new Array(n).fill(0);
+  for (let pass = 0; pass < n; pass++) {
+    let changed = false;
+    nodes.forEach((node, i) => {
+      inputs(node, i).forEach((f) => {
+        if (f >= 0 && f < n && depth[i] < depth[f] + 1) {
+          depth[i] = depth[f] + 1;
+          changed = true;
+        }
+      });
+    });
+    if (!changed) break;
+  }
+  const cols = new Map();
+  nodes.forEach((_, i) => {
+    const d = depth[i];
+    if (!cols.has(d)) cols.set(d, []);
+    cols.get(d).push(i);
+  });
+  const pos = new Array(n);
+  [...cols.keys()].sort((a, b) => a - b).forEach((d) => {
+    let y = ARCH_TOP;
+    cols.get(d).forEach((i) => {
+      pos[i] = { x: 48 + d * (W + 110), y, h: H };
+      y += H + ARCH_VGAP;
+    });
+  });
+  pinPositions(pos);
+  return { pos, arch: { last: -1, anchors: [], labels: [], detectX: 0, groups: [], backbone: [], fpn: [], pan: [], edgeD: {} } };
+}
 function layout() {
-  lastLayout = archLayout();
+  lastLayout = IS_ONNX ? onnxLayout() : archLayout();
   const p = lastLayout.pos;
   lastLayout.inSide = nodes.map(() => new Set());
   lastLayout.outSide = nodes.map(() => new Set());
   const SIDES = ['top', 'bottom', 'left', 'right'];
   const votes = nodes.map(() => ({ top: [0, 0], bottom: [0, 0], left: [0, 0], right: [0, 0] }));
   const vote = (i, side, dir) => { const v = votes[i] && votes[i][side]; if (v) v[dir] += 1; };
-  const last = nodes.length - 1;
+  const last = IS_ONNX ? -1 : nodes.length - 1;
   nodes.forEach((n, i) => inputs(n, i).forEach((f) => {
     if (f < 0 || f >= nodes.length || f === i || !p[f] || !p[i]) return;
     const multi = lastLayout.arch && lastLayout.arch.edgeD[f + '-' + i];

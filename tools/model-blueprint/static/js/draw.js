@@ -98,7 +98,7 @@ function portPath(PA, PB, inSet, outSet) {
 }
 function archEdgePath(a, b, p) {
   const A = lastLayout.arch, PA = p[a], PB = p[b];
-  if (b === A.last) {
+  if (!IS_ONNX && b === A.last) {
     const y = PA.y + (PA.h || H) / 2, x1 = PA.x + W, dx = A.detectX;
     const blocked = nodes.some((n, i) => {
       if (i === a || i === A.last) return false;
@@ -137,7 +137,7 @@ function drawArchEdge(g, a, b, p, hot) {
 }
 function archLabelPos(a, b, p) {
   const A = lastLayout.arch, PA = p[a], PB = p[b];
-  if (b === A.last) {
+  if (!IS_ONNX && b === A.last) {
     const y = PA.y + (PA.h || H) / 2, x1 = PA.x + W, dx = A.detectX;
     const blocked = nodes.some((n, i) => {
       if (i === a || i === A.last) return false;
@@ -285,7 +285,7 @@ function drawExpandedBody(node, i) {
 }
 function drawNode(g, i, p) {
   const n = nodes[i];
-  const col = colorOf(n.module);
+  const col = colorOf(n.op_kind || n.module);
   const node = el('g', { transform: `translate(${p[i].x},${p[i].y})`, style: 'cursor:grab' }, g);
   const edited = isEdited(n, i);
   const h = nodeH(i);
@@ -311,7 +311,7 @@ function drawNode(g, i, p) {
     el('text', { x: 8, y: 17, 'font-size': 12, fill: 'var(--bp-fg)' }, node).textContent = trunc(n.module, 14);
     el('text', { x: 8, y: 32, 'font-size': 10.5, fill: 'var(--bp-mut)' }, node).textContent = trunc(argsBrief(n), 16);
     el('text', { x: divX + 18, y: 17, 'font-size': 11, fill: 'var(--bp-fg)', 'text-anchor': 'middle' }, node).textContent = i;
-    const st = stageOf(n);
+    const st = IS_ONNX ? (n.op_count ? `${n.op_count} op` : '') : stageOf(n);
     if (st) el('text', { x: divX + 18, y: 32, 'font-size': 9.5, fill: 'var(--bp-mut)', 'text-anchor': 'middle' }, node).textContent = st;
   }
   if (edited) el('circle', { cx: W - 8, cy: 9, r: 3, fill: '#f59e0b' }, node);
@@ -352,17 +352,27 @@ function draw() {
   g.innerHTML = '';
   g.setAttribute('transform', `translate(${view.x},${view.y}) scale(${view.k})`);
   const A = lastLayout.arch;
-  drawArchGroups(g);
-  for (const [a, b] of edges()) {
-    const hot = sel >= 0 && (b === sel || a === sel);
-    drawArchEdge(g, a, b, p, hot);
+  if (IS_ONNX) {
+    for (const [a, b] of edges()) drawArchEdge(g, a, b, p, sel >= 0 && (a === sel || b === sel));
+    nodes.forEach((n, i) => drawNode(g, i, p));
+  } else {
+    drawArchGroups(g);
+    for (const [a, b] of edges()) {
+      const hot = sel >= 0 && (b === sel || a === sel);
+      drawArchEdge(g, a, b, p, hot);
+    }
+    nodes.forEach((n, i) => { if (i !== A.last) drawNode(g, i, p); });
+    drawArchDetects(g, p);
+    if (!detailOn) drawArchLabels(g, p);
+    Object.keys(expansions).forEach((key) => { const i = Number(key); if (i === A.last && p[i] && expansions[i].rows) drawExpansion(g, i, p[i]); });
   }
-  nodes.forEach((n, i) => { if (i !== A.last) drawNode(g, i, p); });
-  drawArchDetects(g, p);
-  if (!detailOn) drawArchLabels(g, p);
-  Object.keys(expansions).forEach((key) => { const i = Number(key); if (i === A.last && p[i] && expansions[i].rows) drawExpansion(g, i, p[i]); });
   $('#undo').disabled = hist.length === 0;
-  const dirty = nodes.filter((n, i) => isEdited(n, i)).length;
-  $('#dirty').textContent = dirty ? `已修改 ${dirty} 层` : '未修改';
-  $('#dirty').className = dirty ? 'warn' : '';
+  if (IS_ONNX) {
+    $('#dirty').textContent = 'ONNX 只读';
+    $('#dirty').className = '';
+  } else {
+    const dirty = nodes.filter((n, i) => isEdited(n, i)).length;
+    $('#dirty').textContent = dirty ? `已修改 ${dirty} 层` : '未修改';
+    $('#dirty').className = dirty ? 'warn' : '';
+  }
 }

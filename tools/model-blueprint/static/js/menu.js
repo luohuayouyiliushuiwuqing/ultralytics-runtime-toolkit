@@ -46,6 +46,13 @@ function openNodeMenu(e, i) {
   e.stopPropagation();
   hideNodeTip();
   select(i);
+  if (IS_ONNX) {
+    showCtxMenu(e.clientX, e.clientY, `#${i} · ${nodes[i].module}`, [
+      { label: '查看节点', run: () => select(i) },
+      { label: '复位节点位置', disabled: !nodes[i].pos, run: () => resetNodePos(i) },
+    ]);
+    return;
+  }
   const last = i === nodes.length - 1;
   const items = [
     { label: '编辑节点', run: () => select(i) },

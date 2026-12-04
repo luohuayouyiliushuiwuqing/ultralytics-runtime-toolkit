@@ -1,5 +1,6 @@
 
 function select(i) {
+  if (IS_ONNX) return selectOnnx(i);
   sel = i;
   draw();
   const box = $('#insp');
@@ -49,6 +50,31 @@ function select(i) {
     invalidate(); select(i);
   };
   if (ONLINE) { const b = $('#expand'); if (b) b.onclick = () => toggleExpand(i); }
+}
+
+function escHtml(s) {
+  return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+}
+function selectOnnx(i) {
+  sel = i;
+  draw();
+  const box = $('#insp');
+  if (i < 0) { box.innerHTML = '<div id="empty">点击左侧节点</div>'; return; }
+  const n = nodes[i];
+  const ins = (n.inputs || []).map((s) => fmtShapeHWC(s) || fmtShape(s)).filter(Boolean);
+  const ops = n.ops || [];
+  const shown = ops.slice(0, 60);
+  box.innerHTML = `
+    <h4>#${i} · ${escHtml(n.module)}</h4>
+    <div class="kv"><span>算子数</span><b>${n.op_count || 0}</b></div>
+    <div class="kv"><span>输入形状</span><b>${ins.length ? ins.join('<br>') : '—'}</b></div>
+    <div class="kv"><span>输出形状</span><b>${fmtShapeHWC(n.shape) || fmtShape(n.shape)}</b></div>
+    <div class="kv"><span>参数量</span><b>${n.params == null ? '—' : n.params.toLocaleString()}</b></div>
+    <div class="kv"><span>from</span><b>${n.from.length ? n.from.join(', ') : '—'}</b></div>
+    <div class="hint">ONNX 只读视图：按 /model.N 作用域聚合，形状来自 ONNX 形状推断（动态维显示 ?）。</div>
+    <div class="row" style="margin-top:10px"><label>内部算子</label></div>
+    <div id="tree">${shown.map((o) => `<div class="tnode"><span>${escHtml(o.type)}</span><i>${(o.params || 0).toLocaleString()} · ${o.shape ? fmtShape(o.shape) : '—'}</i></div>`).join('')}</div>
+    ${ops.length > shown.length ? `<div class="hint">… 其余 ${ops.length - shown.length} 个算子未列出</div>` : ''}`;
 }
 
 function absFrom(text, i) {

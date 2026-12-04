@@ -5,6 +5,7 @@
 ## 运行环境
 
 - 需要一个装有 `torch`、`opencv-python`、`pyyaml` 的 Python 环境；启动时会检查，缺失会直接给出提示。
+  ONNX 可视化额外使用 `onnx`（装了 `onnxruntime` 时会实跑一次取精确形状，否则退回 ONNX 形状推断）。
 - 工具优先加载仓库内的 `ultralytics/` 子模块源码，无需 `pip install ultralytics`，与模型 YAML 保持同版本。
 
 ## 命令
@@ -21,11 +22,11 @@
   用于确认编辑后的结构可构建、参数量符合预期；构建失败会直接报错。
 
 - **`serve [--host 127.0.0.1] [--port 8765] [--root DIR] [--imgsz 640]`**
-  启动本地在线编辑器：首页可把本地模型 YAML 拖入页面或点击选择文件导入，
+  启动本地在线编辑器：首页可把本地模型 YAML / ONNX 拖入页面或点击选择文件导入，
   副本保存到 `<root>/.bp-uploads/`（浏览器不会暴露本地绝对路径）；也可从 `--root` 下的
   模型列表进入。进入后可实时重算形状、展开内部结构、
   保存 `<文件名>.edited.yaml`（覆盖时自动留 `.bak`）。默认只监听 `127.0.0.1`，
-  `--root` 默认仓库根目录；服务只读写 `--root` 内的 `.yaml/.yml`。
+  `--root` 默认仓库根目录；服务只读写 `--root` 内的模型文件。
 
 ## 用法
 
@@ -68,11 +69,15 @@ $PY tools/model-blueprint/blueprint.py serve --port 9000 --root /data/models
 打开 `http://127.0.0.1:8765/`，可直接把模型 YAML 拖入页面或点击选择文件导入，
 在列表里点任意 `.yaml` 也能进入蓝图。
 
-- 导入：首页的拖放区支持点击选择或从文件管理器拖入 `.yaml/.yml`；编辑器顶栏「载入」
+- 导入：首页的拖放区支持点击选择或从文件管理器拖入 `.yaml/.yml/.onnx`；编辑器顶栏「载入」
   同样可选文件，也可把文件拖到编辑器任意位置。浏览器不会暴露本地绝对路径，文件会先上传
   为 `<root>/.bp-uploads/` 下的副本，再以该路径打开；首页「已导入」列表可再次打开。
-  上传上限 4 MB，只接受含顶层 `backbone:` 或 `head:` 的模型 YAML；上传时会先构建校验，
-  失败的 YAML 不落盘并直接在首页提示错误。
+  上传上限 256 MB；YAML 只接受含顶层 `backbone:` 或 `head:` 的模型，ONNX 会先解析并做一次
+  形状推断；失败的模型不落盘并直接在首页提示错误。
+- ONNX 视图为只读：按节点名里的 `/model.N` 作用域聚合为层组，按拓扑分列展示，
+  点击节点可看输入/输出形状、参数量、`from` 和内部算子列表；YAML 的编辑、保存、
+  撤销等控件会隐藏。形状优先用 ONNX Runtime 实跑一次获取，未安装时退回 ONNX 形状推断，
+  动态维显示 `?`。ONNX 不使用 `render`/`check` 子命令。
 
 - 顶栏可直接改 `nc` 与 `imgsz`；每次应用/插入/删除/切激活/撤销后，服务器会真正构建模型并前向一次，
   自动回填每层输出形状与参数量（约 1–2 秒，带「重算中」提示，连续编辑只采用最后一次结果）。
@@ -121,6 +126,7 @@ $PY tools/model-blueprint/blueprint.py check tools/model-blueprint/out/xxx.edite
 
 - `blueprint.py`：CLI 入口（`render` / `check` / `serve`）。
 - `bplib/model.py`：构建模型、前向取形状、展开子模块、`check`。
+- `bplib/onnx_model.py`：ONNX 形状推断/实跑取样、按 `/model.N` 作用域聚合、内部算子统计。
 - `bplib/yaml_format.py`：保留头部/注释/尾部原文所需的 YAML 文本解析。
 - `bplib/page.py`：把模板与静态资源拼成单文件 HTML。
 - `bplib/server.py`：模型列表、编辑器页面与重算/展开/保存 API。

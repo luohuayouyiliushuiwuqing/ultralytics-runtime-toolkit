@@ -74,7 +74,7 @@ function startNodeDrag(e, i) {
   if (e.button !== 0) return;
   e.stopPropagation();
   hideNodeTip();
-  if (i === nodes.length - 1) return;
+  if (!IS_ONNX && i === nodes.length - 1) return;
   const now = performance.now();
   if (lastTap.i === i && now - lastTap.t < 350) {
     lastTap = { i: -1, t: 0 };
@@ -120,7 +120,7 @@ function fit(overview) {
   const r = svg.getBoundingClientRect();
   const rw = r.width || 900, rh = r.height || 640;
   const k = Math.min(1.15, Math.min((rw - 20) / w, (rh - 20) / h));
-  view.k = overview ? Math.max(0.12, k) : Math.max(detailOn ? 0.3 : 0.8, k);
+  view.k = overview ? Math.max(0.12, k) : Math.max(IS_ONNX ? 0.65 : (detailOn ? 0.3 : 0.8), k);
   view.x = 12; view.y = 12;
   draw();
 }
@@ -132,11 +132,15 @@ $('#copy').onclick = copyYAML;
 $('#undo').onclick = undo;
 $('#reset').onclick = () => { push(); nodes = DATA.nodes.map((n) => ({ ...n, from: n.from.slice(), args: n.args.slice() })); stale = false; select(-1); status('已还原'); if (ONLINE) invalidate(); };
 window.addEventListener('keydown', (e) => {
+  if (IS_ONNX) return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); download(); }
 });
 
 function hintText() {
+  if (IS_ONNX) {
+    return 'ONNX 只读 · 滚轮缩放 · 拖动空白平移 · 拖拽节点移动（双击复位） · 点击节点查看算子 · 右键菜单 · 按 /model.N 作用域聚合，形状来自 ONNX 推断';
+  }
   return '滚轮缩放 · 拖动空白平移 · 拖拽节点移动（双击复位） · 右键节点/空白弹出菜单 · ' + (detailOn ? '节点框内显示详情' : '悬停节点看详情') + ' · 点击节点编辑 · Backbone 左列、FPN/PAN 双列、检测头按尺度对齐';
 }
 $('#fname').textContent = DATA.source.name;
@@ -160,10 +164,12 @@ $('#detail').addEventListener('change', (e) => {
 $('#act').innerHTML = (ACTS.includes(act) ? ACTS : [act, ...ACTS]).map((a) => `<option>${a}</option>`).join('');
 $('#act').value = act;
 $('#act').addEventListener('change', (e) => { act = e.target.value; chips(); invalidate(); });
-function chips() { $('#chips').textContent = `nc=${ncVal == null ? '?' : ncVal} · ${act} · ${nodes.length} layers · ${DATA.params_total.toLocaleString()} params`; }
+function chips() { $('#chips').textContent = IS_ONNX ? `ONNX · ${nodes.length} 组 · ${DATA.params_total.toLocaleString()} params` : `nc=${ncVal == null ? '?' : ncVal} · ${act} · ${nodes.length} layers · ${DATA.params_total.toLocaleString()} params`; }
 async function importFile(file) {
   const name = file.name.toLowerCase();
-  if (!name.endsWith('.yaml') && !name.endsWith('.yml')) return status('目前仅支持 .yaml / .yml 文件', true);
+  const ok = name.endsWith('.yaml') || name.endsWith('.yml') || name.endsWith('.onnx');
+  if (!ok) return status('目前仅支持 .yaml / .yml / .onnx 文件', true);
+  if (file.size > 256 * 1024 * 1024) return status('文件超过 256 MB', true);
   status(`正在导入 ${file.name}…`);
   try {
     const res = await fetch('/api/upload', { method: 'POST', headers: { 'X-Filename': encodeURIComponent(file.name) }, body: file });
@@ -229,6 +235,16 @@ if (ONLINE) {
   $('#saveas').onclick = saveAs;
 } else {
   document.querySelectorAll('.online').forEach((el) => el.remove());
+}
+if (IS_ONNX) {
+  ['#nc', '#imgsz', '#act'].forEach((sel) => {
+    const el = $(sel);
+    if (el && el.closest('label')) el.closest('label').style.display = 'none';
+  });
+  ['#save', '#saveas', '#export', '#copy', '#reset', '#undo'].forEach((sel) => {
+    const el = $(sel);
+    if (el) el.style.display = 'none';
+  });
 }
 chips();
 draw();

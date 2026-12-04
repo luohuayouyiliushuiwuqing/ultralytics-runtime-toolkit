@@ -14,9 +14,13 @@ from pathlib import Path
 
 from . import MAX_BODY, SKIP_DIRS, YAML_SUFFIXES
 from .model import build_from_yaml_text, clamp_imgsz, collect, expand_module
+from .onnx_model import collect_onnx
 from .page import render
 
 UPLOAD_DIR = ".bp-uploads"
+ONNX_SUFFIXES = {".onnx"}
+MODEL_SUFFIXES = YAML_SUFFIXES | ONNX_SUFFIXES
+MAX_UPLOAD = 256 << 20
 
 
 def upload_dir(root):
@@ -65,12 +69,12 @@ def is_model_yaml(path):
 def list_models(root):
     models = []
     for path in root.rglob("*"):
-        if path.suffix.lower() not in YAML_SUFFIXES or not path.is_file():
+        if path.suffix.lower() not in MODEL_SUFFIXES or not path.is_file():
             continue
         rel = path.relative_to(root)
         if any(part.startswith(".") or part in SKIP_DIRS for part in rel.parts[:-1]):
             continue
-        if not is_model_yaml(path):
+        if path.suffix.lower() in YAML_SUFFIXES and not is_model_yaml(path):
             continue
         st = path.stat()
         models.append(
@@ -78,6 +82,7 @@ def list_models(root):
                 "rel": rel.as_posix(),
                 "size": st.st_size,
                 "mtime": datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M"),
+                "kind": "onnx" if path.suffix.lower() in ONNX_SUFFIXES else "yaml",
             }
         )
     models.sort(key=lambda m: m["rel"].lower())
@@ -90,7 +95,9 @@ def list_uploads(root):
         return []
     models = []
     for item in path.glob("*"):
-        if item.suffix.lower() not in YAML_SUFFIXES or not item.is_file() or not is_model_yaml(item):
+        if item.suffix.lower() not in MODEL_SUFFIXES or not item.is_file():
+            continue
+        if item.suffix.lower() in YAML_SUFFIXES and not is_model_yaml(item):
             continue
         st = item.stat()
         models.append(
@@ -98,6 +105,7 @@ def list_uploads(root):
                 "rel": f"{UPLOAD_DIR}/{item.name}",
                 "size": st.st_size,
                 "mtime": datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M"),
+                "kind": "onnx" if item.suffix.lower() in ONNX_SUFFIXES else "yaml",
             }
         )
     models.sort(key=lambda m: m["mtime"], reverse=True)
@@ -106,8 +114,9 @@ def list_uploads(root):
 
 def model_rows(models, empty):
     return "\n".join(
-        '<li><a href="/edit?path={}">{}</a><span>{} KB · {}</span></li>'.format(
+        '<li><a href="/edit?path={}">{}{}</a><span>{} KB · {}</span></li>'.format(
             urllib.parse.quote(m["rel"]),
+            '<i class="tag">ONNX</i>' if m.get("kind") == "onnx" else "",
             html.escape(m["rel"]),
             max(1, round(m["size"] / 1024)),
             m["mtime"],
@@ -119,10 +128,10 @@ def model_rows(models, empty):
 def model_index_html(root, imgsz):
     models = list_models(root)
     uploads = list_uploads(root)
-    rows = model_rows(models, "root 下没有找到模型 YAML（需含 backbone: 或 head:）")
     upload_rows = (
         f'<h2>已导入</h2><div class="card"><ul>{model_rows(uploads, "")}</ul></div>\n' if uploads else ""
     )
+    rows = model_rows(models, "root 下没有找到模型文件（.yaml/.yml/.onnx）")
     head = """<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><title>YOLO 蓝图 · 模型列表</title>
 <style>
@@ -144,6 +153,7 @@ li span { color: #6b7280; font-size: 12px; white-space: nowrap; }
 li.empty { justify-content: center; color: #6b7280; }
 a { color: #2563eb; text-decoration: none; }
 a:hover { text-decoration: underline; }
+.tag { font-style: normal; font-size: 10px; border: 1px solid #cbd5e1; border-radius: 4px; padding: 0 4px; margin-right: 5px; color: #6b7280; }
 .drop { border: 2px dashed #cbd5e1; border-radius: 12px; padding: 24px; text-align: center; cursor: pointer; margin: 0 0 10px; background: #fafbfc; }
 .drop.over { border-color: #2563eb; background: #eff6ff; }
 .drop b { display: block; font-size: 14px; font-weight: 600; }
@@ -167,11 +177,11 @@ a:hover { text-decoration: underline; }
 <h1>YOLO 结构蓝图</h1>
 """
     sub = """
-<div class="drop" id="drop"><b>把模型 YAML 拖到这里，或点击选择文件</b>
-<span>浏览器不会提供本地绝对路径；导入后保存为 root/.bp-uploads/ 下的副本</span></div>
-<input id="file" type="file" accept=".yaml,.yml" style="display:none">
+<div class="drop" id="drop"><b>把模型文件拖到这里，或点击选择文件</b>
+<span>支持 .yaml / .yml / .onnx；浏览器不会提供本地绝对路径，导入后保存为 root/.bp-uploads/ 下的副本（上限 256 MB）</span></div>
+<input id="file" type="file" accept=".yaml,.yml,.onnx" style="display:none">
 <div id="msg"></div>
-<p class="sub">root <code>{root}</code> · {count} 个模型 YAML · 形状按 imgsz={imgsz} 计算 · <a href="/">刷新</a></p>
+<p class="sub">root <code>{root}</code> · {count} 个模型文件 · YAML 形状按 imgsz={imgsz} 计算 · <a href="/">刷新</a></p>
 {uploads}
 <input class="filter" id="q" placeholder="过滤路径…">
 <div class="card"><ul id="list">
@@ -203,7 +213,9 @@ window.addEventListener('drop', (e) => {
 async function send(f) {
   msg.className = '';
   const name = f.name.toLowerCase();
-  if (!name.endsWith('.yaml') && !name.endsWith('.yml')) { msg.textContent = '目前仅支持 .yaml / .yml 文件'; msg.className = 'err'; return; }
+  const ok = name.endsWith('.yaml') || name.endsWith('.yml') || name.endsWith('.onnx');
+  if (!ok) { msg.textContent = '目前仅支持 .yaml / .yml / .onnx 文件'; msg.className = 'err'; return; }
+  if (f.size > 256 * 1024 * 1024) { msg.textContent = '文件超过 256 MB'; msg.className = 'err'; return; }
   msg.textContent = '正在导入 ' + f.name + ' …';
   try {
     const res = await fetch('/api/upload', { method: 'POST', headers: { 'X-Filename': encodeURIComponent(f.name) }, body: f });
@@ -266,13 +278,17 @@ class BlueprintHandler(BaseHTTPRequestHandler):
                 return
             try:
                 with self.server.build_lock:
-                    data = collect(path, self.server.imgsz)
+                    if path.suffix.lower() in ONNX_SUFFIXES:
+                        data = collect_onnx(path)
+                    else:
+                        data = collect(path, self.server.imgsz)
             except Exception as exc:  # surface the build error instead of a blank page
                 self._send(500, "构建失败：%s: %s" % (type(exc).__name__, exc), "text/plain; charset=utf-8")
                 return
             data["online"] = True
             data["source"]["rel"] = path.relative_to(self.server.root).as_posix()
-            data["meta"]["imgsz"] = self.server.imgsz
+            if path.suffix.lower() not in ONNX_SUFFIXES:
+                data["meta"]["imgsz"] = self.server.imgsz
             self._send(200, render(data), "text/html; charset=utf-8")
         else:
             self._send(404, "not found", "text/plain; charset=utf-8")
@@ -301,12 +317,16 @@ class BlueprintHandler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             length = 0
-        if length <= 0 or length > MAX_BODY:
-            self._json(400, {"ok": False, "error": "文件为空或超过 4 MB"})
+        if length <= 0 or length > MAX_UPLOAD:
+            self._json(400, {"ok": False, "error": "文件为空或超过 256 MB"})
             return
         name = safe_upload_name(self.headers.get("X-Filename"))
-        if not name or Path(name).suffix.lower() not in YAML_SUFFIXES:
-            self._json(400, {"ok": False, "error": "目前仅支持 .yaml / .yml 文件"})
+        suffix = Path(name).suffix.lower() if name else ""
+        if not name or suffix not in MODEL_SUFFIXES:
+            self._json(400, {"ok": False, "error": "目前仅支持 .yaml / .yml / .onnx 文件"})
+            return
+        if length > MAX_UPLOAD:
+            self._json(400, {"ok": False, "error": "文件超过 256 MB"})
             return
         data = self.rfile.read(length)
         target = upload_dir(self.server.root) / name
@@ -316,19 +336,21 @@ class BlueprintHandler(BaseHTTPRequestHandler):
             target = target.with_name(f"{stem}-{index}{suffix}")
             index += 1
         target.write_bytes(data)
-        if not is_model_yaml(target):
-            target.unlink(missing_ok=True)
-            self._json(400, {"ok": False, "error": "不是模型 YAML（需含顶层 backbone: 或 head:）"})
-            return
         try:
-            with self.server.build_lock:
-                collect(target, self.server.imgsz)
+            if target.suffix.lower() in ONNX_SUFFIXES:
+                with self.server.build_lock:
+                    collect_onnx(target)
+            else:
+                if not is_model_yaml(target):
+                    raise ValueError("不是模型 YAML（需含顶层 backbone: 或 head:）")
+                with self.server.build_lock:
+                    collect(target, self.server.imgsz)
         except Exception as exc:
             target.unlink(missing_ok=True)
-            self._json(400, {"ok": False, "error": ("构建失败：%s: %s" % (type(exc).__name__, exc))[-2000:]})
+            self._json(400, {"ok": False, "error": ("解析失败：%s: %s" % (type(exc).__name__, exc))[-2000:]})
             return
         rel = target.relative_to(self.server.root).as_posix()
-        self._json(200, {"ok": True, "path": rel, "name": target.name})
+        self._json(200, {"ok": True, "path": rel, "name": target.name, "kind": "onnx" if suffix.lower() in ONNX_SUFFIXES else "yaml"})
 
     def _recompute(self, payload):
         text = str(payload.get("yaml") or "")
