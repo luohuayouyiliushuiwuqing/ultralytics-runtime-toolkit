@@ -1,0 +1,24 @@
+[project]
+name = "ultralytics-runtime-toolkit"
+version = "0.1.0"
+description = "围绕 Ultralytics fork 的规范驱动工具集（训练/验证/导出/蓝图/数据处理/Web 工作台）"
+requires-python = ">=3.14"
+# 顶层依赖按当前可用环境精确固定；全部传递依赖由 uv.lock 锁定
+dependencies = [
+    "ultralytics==8.4.226",
+    # ultralytics 配套包，固定为与 8.4.226 一同验证过的版本
+    "ultralytics-platform==0.1.129",
+    "torch==2.15.0",
+    "torchvision==0.29.2",
+    "numpy==2.5.5",
+    "opencv-python==5.1.0.95",
+    "pillow==13.0.0",
+    "pyyaml==6.0.4",
+    "fastapi==0.165.1",
+    "uvicorn[standard]==0.55.0",
+    "onnx==1.23.2",
+]
+
+[tool.uv]
+# 只管理环境，不构建安装本仓库为包
+package = false
