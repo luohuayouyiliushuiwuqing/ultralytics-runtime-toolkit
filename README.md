@@ -17,7 +17,8 @@ uv lock --check      # 校验锁文件与 pyproject 是否一致
 
 - [`tools/model-blueprint/`](tools/model-blueprint/BLUEPRINT.md)：模型蓝图编辑器，只负责 YAML 结构编辑与校验。
 - [`tools/training/`](tools/training/SPEC.md)：训练规范 `SPEC.md` 与训练入口 `train.py`；
-  run 目录会写 `tags.json`、`provenance/environment.json`、`provenance/git.json`。
+  run 目录会写 `tags.json`、`provenance/environment.json`、`provenance/git.json`；
+  自动调参设计见 [`AUTOTUNE.md`](tools/training/AUTOTUNE.md)。
 - [`tools/val/`](tools/val/VAL.md)：run-based 多模型验证规范 `val/v2`、入口 `val.py`
   和本地 Web UI `server.py`。
 - [`tools/export/`](tools/export/EXPORT.md)：run 内平铺导出规范 `export/v2` 与独立入口 `export.py`。
