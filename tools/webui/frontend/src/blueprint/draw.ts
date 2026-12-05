@@ -40,7 +40,7 @@ function editable(n: any): string {
 }
 
 function isEdited(n: any, i: number): boolean {
-  const o = bp.original[i];
+  const o = n.origin == null ? null : bp.original[n.origin];
   return !o || editable(n) !== editable(o);
 }
 
@@ -53,6 +53,7 @@ type Handlers = {
   openNodeMenu: (ev: MouseEvent, i: number) => void;
   openDetectMenu: (ev: MouseEvent, anchor: number, label: string) => void;
   startNodeDrag: (ev: PointerEvent, i: number) => void;
+  startLinkDrag: (ev: PointerEvent, i: number) => void;
   resetNodePos: (i: number) => void;
   showTip: (i: number) => void;
   hideTip: () => void;
@@ -222,6 +223,7 @@ function drawNode(g: Element, i: number, p: any[]) {
   const n = bp.nodes[i];
   const col = colorOf(n.op_kind || n.module);
   const node = el("g", { transform: `translate(${p[i].x},${p[i].y})`, style: "cursor:grab" }, g);
+  node.dataset.node = String(i);
   const edited = isEdited(n, i);
   const h = nodeH(i);
   el(
@@ -275,6 +277,11 @@ function drawNode(g: Element, i: number, p: any[]) {
   if (edited) el("circle", { cx: W - 8, cy: 9, r: 3, fill: "#f59e0b" }, node);
   if (bp.expansions[i] && !expHeight(i)) {
     el("text", { x: W + 7, y: 13, "font-size": 11, fill: "var(--bp-acc)", "text-anchor": "start" }, node).textContent = "⊟";
+  }
+  if (!isOnnx()) {
+    const outPort = el("circle", { cx: W, cy: h / 2, r: 4.5, class: "bp-port out" }, node);
+    outPort.addEventListener("pointerdown", (ev) => handlers.startLinkDrag(ev as PointerEvent, i));
+    el("circle", { cx: 0, cy: h / 2, r: 4.5, class: "bp-port in" }, node);
   }
   node.addEventListener("click", (ev) => {
     ev.stopPropagation();
@@ -393,6 +400,7 @@ function drawArchDetects(g: Element, p: any[]) {
   A.anchors.forEach((a: number, k: number) => {
     const y = a === A.last ? p[A.last].y : p[a].y + ((p[a].h || H) - H) / 2;
     const box = el("g", { transform: `translate(${A.detectX},${y})`, style: "cursor:pointer" }, g);
+    box.dataset.node = String(A.last);
     const hot = sel.value === A.last;
     el(
       "rect",
@@ -412,7 +420,7 @@ function drawArchDetects(g: Element, p: any[]) {
       drawDetailBody(
         box,
         {
-          name: "Detect",
+          name: bp.nodes[A.last].module || "Detect",
           args: argsBrief(last),
           params: last.params,
           stage: A.labels[k],
@@ -423,7 +431,7 @@ function drawArchDetects(g: Element, p: any[]) {
         A.last,
       );
     } else {
-      el("text", { x: 8, y: 17, "font-size": 12, fill: "var(--bp-fg)" }, box).textContent = "Detect";
+      el("text", { x: 8, y: 17, "font-size": 12, fill: "var(--bp-fg)" }, box).textContent = bp.nodes[A.last].module || "Detect";
       const ncv = ncVal.value == null ? bp.nodes[A.last].args[0] : ncVal.value;
       el("text", { x: 8, y: 32, "font-size": 10.5, fill: "var(--bp-mut)" }, box).textContent =
         `${A.labels[k]} · nc=${ncv === undefined ? "?" : ncv}`;
@@ -450,6 +458,17 @@ export function draw(viewG: SVGGElement) {
     bp.nodes.forEach((_, i) => drawNode(viewG, i, p));
   } else {
     drawArchGroups(viewG);
+    if (bp.linkDrag && bp.lastLayout.pos[bp.linkDrag.from]) {
+      const P = bp.lastLayout.pos[bp.linkDrag.from];
+      el(
+        "path",
+        {
+          d: "M " + (P.x + scale.W) + " " + (P.y + (P.h || scale.H) / 2) + " L " + bp.linkDrag.x + " " + bp.linkDrag.y,
+          class: "bp-link-temp",
+        },
+        viewG,
+      );
+    }
     for (const [a, b] of edges()) {
       const hot = sel.value >= 0 && (b === sel.value || a === sel.value);
       drawArchEdge(viewG, a, b, p, hot);

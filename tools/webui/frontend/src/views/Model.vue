@@ -16,6 +16,8 @@ const fileInput = ref<HTMLInputElement | null>(null);
 onMounted(async () => {
   try {
     models.value = (await getJSON<{ models: ModelInfo[] }>("/api/models")).models;
+    const defaultModel = models.value.find((model) => model.source === "default");
+    if (defaultModel) await open(defaultModel);
   } catch (e) {
     error.value = String(e);
   }
@@ -96,7 +98,7 @@ function closeEditor() {
     <!-- 列表模式 -->
     <n-grid v-else cols="1 m:4" :x-gap="16" :y-gap="16">
       <n-grid-item>
-        <n-card title="模型文件" size="small">
+        <n-card title="默认 / 已导入" size="small">
           <n-space vertical size="small">
             <n-button @click="fileInput?.click()">上传模型</n-button>
             <input
@@ -122,6 +124,7 @@ function closeEditor() {
                     <span style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis">
                       {{ model.name }}
                     </span>
+                    <n-tag v-if="model.source === 'default'" size="tiny" type="info">默认</n-tag>
                     <n-tag size="tiny">{{ model.kind }}</n-tag>
                   </n-space>
                 </n-button>

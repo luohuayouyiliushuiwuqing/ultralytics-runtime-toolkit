@@ -19,6 +19,8 @@
 - **Blueprint 编辑器**（原 `blueprint.py serve`）：SVG 蓝图画布、节点编辑/插入/删除、撤销重做、
   激活/nc/imgsz 控制、形状重算、内部结构展开、YAML 保存/导出
 
+模型页默认只打开并列出内置 `yolov8.yaml`；其他模型通过页面上传导入，不自动扫描 root。
+
 ## 启动
 
 ```bash

@@ -63,6 +63,29 @@ window.addEventListener('pointerup', () => { drag = null; $('#canvas').classList
 svg.addEventListener('click', (e) => { if (e.target === svg) select(-1); });
 
 let nodeDrag = null;
+function startLinkDrag(e, i) {
+  if (IS_ONNX || e.button !== 0) return;
+  e.preventDefault();
+  e.stopPropagation();
+  hideNodeTip();
+  const pt = svgPoint(e);
+  linkDrag = { from: i, x: pt.x, y: pt.y };
+  draw();
+}
+function connectLayers(from, target) {
+  if (from === target) return status('不能连接到自身', true);
+  if (from > target) return status('只能连接到后面的层（YAML from 不能引用未来层）', true);
+  if (!nodes[target]) return;
+  const node = nodes[target];
+  const abs = node.from.map((f) => (f < 0 ? target + f : f));
+  if (abs.includes(from)) return status('这两个层已经连接', true);
+  push();
+  if (node.from.length === 1 && abs[0] === -1 && target > 0) node.from = [];
+  node.from.push(from);
+  invalidate();
+  select(target);
+  status('已连接 #' + from + ' → #' + target);
+}
 function svgPoint(e) {
   const m = svg.getScreenCTM();
   if (!m) return { x: 0, y: 0 };
@@ -94,6 +117,13 @@ function resetNodePos(i) {
   status('已复位节点 #' + i);
 }
 window.addEventListener('pointermove', (e) => {
+  if (linkDrag) {
+    const pt = svgPoint(e);
+    linkDrag.x = pt.x;
+    linkDrag.y = pt.y;
+    draw();
+    return;
+  }
   if (!nodeDrag) return;
   const pt = svgPoint(e);
   const dx = pt.x - nodeDrag.start.x, dy = pt.y - nodeDrag.start.y;
@@ -106,7 +136,17 @@ window.addEventListener('pointermove', (e) => {
   nodes[nodeDrag.i].pos = { x: Math.round(nodeDrag.origin.x + dx), y: Math.round(nodeDrag.origin.y + dy) };
   draw();
 });
-window.addEventListener('pointerup', () => {
+window.addEventListener('pointerup', (e) => {
+  if (linkDrag) {
+    const hit = document.elementFromPoint(e.clientX, e.clientY);
+    const targetEl = hit && hit.closest ? hit.closest('[data-node]') : null;
+    const target = targetEl ? Number(targetEl.dataset.node) : -1;
+    const from = linkDrag.from;
+    linkDrag = null;
+    if (target >= 0) connectLayers(from, target);
+    else draw();
+    return;
+  }
   if (nodeDrag && nodeDrag.moved) {
     status('已移动节点 #' + nodeDrag.i + '（双击复位）');
     lastTap = { i: -1, t: 0 };
@@ -130,7 +170,7 @@ $('#zoomout').onclick = () => { view.k = Math.max(0.18, view.k / 1.2); draw(); }
 $('#export').onclick = download;
 $('#copy').onclick = copyYAML;
 $('#undo').onclick = undo;
-$('#reset').onclick = () => { push(); nodes = DATA.nodes.map((n) => ({ ...n, from: n.from.slice(), args: n.args.slice() })); stale = false; select(-1); status('已还原'); if (ONLINE) invalidate(); };
+$('#reset').onclick = () => { push(); nodes = DATA.nodes.map((n) => ({ ...n, from: n.from.slice(), args: n.args.slice(), origin: n.i })); stale = false; select(-1); status('已还原'); if (ONLINE) invalidate(); };
 window.addEventListener('keydown', (e) => {
   if (IS_ONNX) return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
@@ -141,7 +181,7 @@ function hintText() {
   if (IS_ONNX) {
     return 'ONNX 只读 · 滚轮缩放 · 拖动空白平移 · 拖拽节点移动（双击复位） · 点击节点查看算子 · 右键菜单 · 按 /model.N 作用域聚合，形状来自 ONNX 推断';
   }
-  return '滚轮缩放 · 拖动空白平移 · 拖拽节点移动（双击复位） · 右键节点/空白弹出菜单 · ' + (detailOn ? '节点框内显示详情' : '悬停节点看详情') + ' · 点击节点编辑 · Backbone 左列、FPN/PAN 双列、检测头按尺度对齐';
+  return '滚轮缩放 · 拖动空白平移 · 拖拽节点移动（双击复位） · 从节点右侧圆点拖到目标节点即可连线 · 右键节点可插入模块/删头 · ' + (detailOn ? '节点框内显示详情' : '悬停节点看详情') + ' · 点击节点编辑';
 }
 $('#fname').textContent = DATA.source.name;
 $('#fname').title = DATA.source.rel || DATA.source.name;
@@ -241,11 +281,34 @@ if (IS_ONNX) {
     const el = $(sel);
     if (el && el.closest('label')) el.closest('label').style.display = 'none';
   });
-  ['#save', '#saveas', '#export', '#copy', '#reset', '#undo'].forEach((sel) => {
+  ['#save', '#saveas', '#export', '#copy', '#reset', '#undo', '#addmod'].forEach((sel) => {
     const el = $(sel);
     if (el) el.style.display = 'none';
   });
 }
+const modsAll = $('#mods-all');
+if (modsAll) {
+  MODS.forEach((name) => {
+    const option = document.createElement('option');
+    option.value = name;
+    modsAll.appendChild(option);
+  });
+}
+$('#addmod').addEventListener('click', () => {
+  const anchor = sel >= 0 ? sel : nodes.length - 1;
+  const pos = sel >= 0 && sel < nodes.length - 1 ? 'after' : 'before_head';
+  openAddModule(anchor, pos);
+});
+$('#add-close').addEventListener('click', closeAddModule);
+$('#add-cancel').addEventListener('click', closeAddModule);
+$('#add-ok').addEventListener('click', insertModuleFromDialog);
+$('#adddlg').addEventListener('pointerdown', (e) => { if (e.target === $('#adddlg')) closeAddModule(); });
+$('#add-mod').addEventListener('change', () => {
+  const args = $('#add-args');
+  args.value = defaultArgsText($('#add-mod').value.trim());
+});
+$('#add-pos').addEventListener('change', updateAddDefaults);
+$('#add-sec').addEventListener('change', updateAddDefaults);
 chips();
 draw();
 select(-1);

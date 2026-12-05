@@ -10,7 +10,7 @@ function el(tag, attrs, parent) {
 }
 function trunc(s, n) { s = String(s); return s.length > n ? s.slice(0, n - 1) + '…' : s; }
 function editable(n) { return JSON.stringify({ from: n.from, repeat: n.repeat, module: n.module, args: n.args, comment: n.comment }); }
-function isEdited(n, i) { const o = DATA.nodes[i]; return !o || editable(n) !== editable(o); }
+function isEdited(n, i) { const o = n.origin == null ? null : DATA.nodes[n.origin]; return !o || editable(n) !== editable(o); }
 function fmtActs(c) { return Object.entries(c || {}).map(([k, v]) => k + ':' + v).join('/'); }
 function shortErr(s) { return String(s).split('\n').filter(Boolean).slice(-2).join(' ').slice(0, 280); }
 function fmtShape(s) { return s ? s.slice(1).join('×') : '—'; }
@@ -169,12 +169,13 @@ function drawArchDetects(g, p) {
   A.anchors.forEach((a, k) => {
     const y = a === A.last ? p[A.last].y : p[a].y + ((p[a].h || H) - H) / 2;
     const box = el('g', { transform: `translate(${A.detectX},${y})`, style: 'cursor:pointer' }, g);
+    box.dataset.node = String(A.last);
     const hot = sel === A.last;
     el('rect', { width: W, height: H, rx: 7, fill: '#eab308', 'fill-opacity': hot ? 0.3 : 0.16, stroke: hot ? 'var(--bp-acc)' : '#eab308', 'stroke-width': hot ? 2.4 : 1.3 }, box);
     if (detailOn) {
       const last = nodes[A.last];
       drawDetailBody(box, {
-        name: 'Detect',
+        name: last.module || 'Detect',
         args: argsBrief(last),
         params: last.params,
         stage: A.labels[k],
@@ -183,9 +184,10 @@ function drawArchDetects(g, p) {
         consumers: [],
       }, A.last);
     } else {
-      el('text', { x: 8, y: 17, 'font-size': 12, fill: 'var(--bp-fg)' }, box).textContent = 'Detect';
+      el('text', { x: 8, y: 17, 'font-size': 12, fill: 'var(--bp-fg)' }, box).textContent = nodes[A.last].module || 'Detect';
       const ncv = ncVal == null ? nodes[A.last].args[0] : ncVal;
-      el('text', { x: 8, y: 32, 'font-size': 10.5, fill: 'var(--bp-mut)' }, box).textContent = `${A.labels[k]} · nc=${ncv === undefined ? '?' : ncv}`;
+      const headDetail = isHeadModule(nodes[A.last].module) ? 'nc=' + (ncv === undefined ? '?' : ncv) : argsBrief(nodes[A.last]);
+      el('text', { x: 8, y: 32, 'font-size': 10.5, fill: 'var(--bp-mut)' }, box).textContent = A.labels[k] + ' · ' + headDetail;
     }
     box.addEventListener('click', (ev) => { ev.stopPropagation(); select(A.last); });
     box.addEventListener('contextmenu', (ev) => openDetectMenu(ev, a, A.labels[k]));
@@ -287,6 +289,7 @@ function drawNode(g, i, p) {
   const n = nodes[i];
   const col = colorOf(n.op_kind || n.module);
   const node = el('g', { transform: `translate(${p[i].x},${p[i].y})`, style: 'cursor:grab' }, g);
+  node.dataset.node = String(i);
   const edited = isEdited(n, i);
   const h = nodeH(i);
   el('rect', {
@@ -316,6 +319,11 @@ function drawNode(g, i, p) {
   }
   if (edited) el('circle', { cx: W - 8, cy: 9, r: 3, fill: '#f59e0b' }, node);
   if (expansions[i] && !expHeight(i)) el('text', { x: W + 7, y: 13, 'font-size': 11, fill: 'var(--bp-acc)', 'text-anchor': 'start' }, node).textContent = '⊟';
+  if (!IS_ONNX) {
+    const outPort = el('circle', { cx: W, cy: h / 2, r: 4.5, class: 'bp-port out' }, node);
+    outPort.addEventListener('pointerdown', (ev) => startLinkDrag(ev, i));
+    el('circle', { cx: 0, cy: h / 2, r: 4.5, class: 'bp-port in' }, node);
+  }
   node.addEventListener('click', (ev) => { ev.stopPropagation(); select(i); });
   node.addEventListener('contextmenu', (ev) => openNodeMenu(ev, i));
   node.addEventListener('pointerdown', (ev) => startNodeDrag(ev, i));
@@ -365,6 +373,13 @@ function draw() {
     drawArchDetects(g, p);
     if (!detailOn) drawArchLabels(g, p);
     Object.keys(expansions).forEach((key) => { const i = Number(key); if (i === A.last && p[i] && expansions[i].rows) drawExpansion(g, i, p[i]); });
+  }
+  if (linkDrag && !IS_ONNX && lastLayout.pos[linkDrag.from]) {
+    const P = lastLayout.pos[linkDrag.from];
+    el('path', {
+      d: 'M ' + (P.x + W) + ' ' + (P.y + (P.h || H) / 2) + ' L ' + linkDrag.x + ' ' + linkDrag.y,
+      class: 'bp-link-temp',
+    }, g);
   }
   $('#undo').disabled = hist.length === 0;
   if (IS_ONNX) {

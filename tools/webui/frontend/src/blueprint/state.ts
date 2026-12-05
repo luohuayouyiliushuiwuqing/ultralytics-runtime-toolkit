@@ -15,6 +15,7 @@ export interface BPNode {
   shape?: number[] | null;
   params?: number | null;
   pos?: { x: number; y: number };
+  origin?: number | null;
   // onnx extras
   op_kind?: string;
   summary?: string;
@@ -47,6 +48,42 @@ export const scale = { W: SCALES.simple.w, H: SCALES.simple.h, GAP: SCALES.simpl
 export const ARCH_TOP = 72;
 export const EXP_CAP = 18;
 export const ACTS = ["nn.SiLU()", "nn.ReLU()", "nn.LeakyReLU(0.1)", "nn.GELU()", "nn.Mish()", "nn.Hardswish()", "nn.ReLU6()"];
+export const HEAD_TYPES = ["Detect", "Segment", "Pose", "OBB", "Classify"];
+export const HEAD_ARGS: Record<string, any[]> = {
+  Detect: ["nc"],
+  Segment: ["nc"],
+  Pose: ["nc"],
+  OBB: ["nc"],
+  Classify: ["nc"],
+};
+export const MOD_DEFAULTS: Record<string, any[]> = {
+  Conv: [64, 3, 1],
+  DWConv: [64, 3, 1],
+  C2f: [64, 1, true],
+  C3: [64, 1, true],
+  C3k2: [64, 1, false],
+  SPPF: [64, 5],
+  SPP: [64, 5],
+  Concat: [1],
+  Upsample: [null, 2],
+  Resize: [null, 2],
+  MaxPool: [2, 2],
+  Add: [],
+  Mul: [],
+  Detect: ["nc"],
+  Segment: ["nc"],
+  Pose: ["nc"],
+  OBB: ["nc"],
+  Classify: ["nc"],
+};
+
+export function isHeadModule(name: string): boolean {
+  return HEAD_TYPES.includes(name);
+}
+
+export function headDefaultArgs(name: string): any[] {
+  return (HEAD_ARGS[name] || ["nc"]).slice();
+}
 
 export const PALETTE: [string, string][] = [
   ["ConvTranspose", "#38bdf8"], ["DWConv", "#38bdf8"], ["Conv", "#38bdf8"],
@@ -69,6 +106,7 @@ export const bp = {
   expansions: {} as Record<number, any>,
   lastLayout: null as any,
   detailOn: false,
+  linkDrag: null as { from: number; x: number; y: number } | null,
 };
 
 // ---- reactive refs consumed by the Vue toolbar/inspector/status ----

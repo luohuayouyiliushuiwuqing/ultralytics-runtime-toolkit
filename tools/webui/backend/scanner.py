@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import shutil
 from pathlib import Path
 
 
@@ -15,6 +16,8 @@ def _load_val_server():
 
 val_server = _load_val_server()
 BLUEPRINT_PY = Path(__file__).resolve().parents[2] / "model-blueprint" / "blueprint.py"
+DEFAULT_DIR = ".bp-defaults"
+DEFAULT_MODEL = "yolov8.yaml"
 
 
 def configure(roots, python):
@@ -53,34 +56,77 @@ def is_model_yaml(path):
     return False
 
 
-def scan_models(roots):
+def default_model_source():
+    try:
+        import ultralytics
+    except ImportError:
+        return None
+    path = Path(ultralytics.__file__).resolve().parent / "cfg" / "models" / "v8" / DEFAULT_MODEL
+    return path if path.is_file() else None
+
+
+def ensure_default_model(root):
+    target = Path(root) / DEFAULT_DIR / DEFAULT_MODEL
+    source = default_model_source()
+    if source is not None:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if not target.is_file():
+            shutil.copy2(source, target)
+    return target if target.is_file() else None
+
+
+def list_upload_models(root):
+    upload_dir = Path(root) / ".bp-uploads"
+    if not upload_dir.is_dir():
+        return []
     suffixes = {".yaml", ".yml", ".onnx", ".pt"}
     models = []
+    for path in sorted(upload_dir.iterdir()):
+        if not path.is_file() or path.suffix.lower() not in suffixes:
+            continue
+        if path.suffix.lower() in {".yaml", ".yml"} and not is_model_yaml(path):
+            continue
+        models.append(
+            {
+                "path": str(path.resolve()),
+                "name": path.name,
+                "kind": (
+                    "onnx" if path.suffix.lower() == ".onnx"
+                    else "pt" if path.suffix.lower() == ".pt"
+                    else "yaml"
+                ),
+                "size": path.stat().st_size,
+                "source": "upload",
+            }
+        )
+    return models
+
+
+def scan_models(roots):
+    """Only the default yolov8.yaml plus user-imported files; never scan roots."""
+    models = []
     seen = set()
-    for root in roots:
-        for path in sorted(root.rglob("*")):
-            if not path.is_file() or path.suffix.lower() not in suffixes:
-                continue
-            if path.name.startswith(".") or "_prepared" in path.parts or "_ui" in path.parts:
-                continue
-            if path.suffix.lower() in {".yaml", ".yml"} and not is_model_yaml(path):
-                continue
-            if path.resolve() in seen:
-                continue
-            seen.add(path.resolve())
+    if roots:
+        default = ensure_default_model(roots[0])
+        if default is not None:
+            seen.add(default.resolve())
             models.append(
                 {
-                    "path": str(path.resolve()),
-                    "name": path.name,
-                    "kind": (
-                        "onnx" if path.suffix.lower() == ".onnx"
-                        else "pt" if path.suffix.lower() == ".pt"
-                        else "yaml"
-                    ),
-                    "size": path.stat().st_size,
+                    "path": str(default.resolve()),
+                    "name": default.name,
+                    "kind": "yaml",
+                    "size": default.stat().st_size,
+                    "source": "default",
                 }
             )
-    return sorted(models, key=lambda item: item["name"].lower())
+    for root in roots:
+        for item in list_upload_models(root):
+            path = Path(item["path"])
+            if path in seen:
+                continue
+            seen.add(path)
+            models.append(item)
+    return sorted(models, key=lambda item: (0 if item.get("source") == "default" else 1, item["name"].lower()))
 
 
 def scan_exports(roots):

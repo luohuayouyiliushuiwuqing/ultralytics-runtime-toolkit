@@ -301,3 +301,90 @@
   opacity: 0.4;
   cursor: default;
 }
+
+.bp-port {
+  fill: var(--bp-bg);
+  stroke: var(--bp-mut);
+  stroke-width: 1.4;
+  opacity: 0.75;
+  cursor: crosshair;
+}
+.bp-port:hover {
+  fill: var(--bp-acc);
+  stroke: var(--bp-acc);
+  opacity: 1;
+}
+.bp-port.in {
+  cursor: default;
+}
+.bp-link-temp {
+  fill: none;
+  stroke: var(--bp-acc);
+  stroke-width: 2;
+  stroke-dasharray: 5 4;
+  pointer-events: none;
+}
+.bp-fchips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 4px 0;
+}
+.bp-fchip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  border: 1px solid var(--bp-bd);
+  background: var(--bp-card);
+  border-radius: 999px;
+  padding: 1px 5px;
+  font-size: 11px;
+  color: var(--bp-fg);
+}
+.bp-fchip button {
+  border: 0;
+  background: none;
+  padding: 0 2px;
+  color: var(--bp-mut);
+  cursor: pointer;
+  line-height: 1;
+}
+.bp-fchip button:hover {
+  color: #dc2626;
+}
+.bp-headbox {
+  margin-top: 12px;
+  padding: 9px;
+  border: 1px dashed var(--bp-bd);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--bp-card) 70%, transparent);
+}
+.bp-headbox h5 {
+  margin: 0 0 7px;
+  font-size: 11px;
+  font-weight: 600;
+}
+.bp-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(15, 23, 42, 0.38);
+}
+.bp-modal-card {
+  width: min(540px, 100%);
+  max-height: calc(100vh - 32px);
+  overflow: auto;
+  background: var(--bp-card);
+  border: 1px solid var(--bp-bd);
+  border-radius: 10px;
+  padding: 14px;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.32);
+}
+.bp-modal-card h3 {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+}

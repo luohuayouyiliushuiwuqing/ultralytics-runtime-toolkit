@@ -4,12 +4,16 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import "./blueprint.css";
 import { draw, dirtyCount, setHandlers } from "./draw";
 import {
+  addHeadScale,
   absFrom,
   applyFields,
+  appendOutputHead,
+  connectLayers,
   copyYAML,
   downloadYAML,
   editedPath,
   insertAfter,
+  insertModule,
   invalidate,
   online,
   parseArgs,
@@ -17,12 +21,14 @@ import {
   redo,
   removeHeadScale,
   removeNode,
+  removeOutputHead,
   resetAll,
   resetNodePos,
   revertNode,
   saveAs,
   saveDefault,
   select,
+  setHeadType,
   toYAML,
   toggleExpand,
   undo,
@@ -31,14 +37,18 @@ import { edges } from "./layout";
 import {
   ACTS,
   act,
+  HEAD_TYPES,
+  MOD_DEFAULTS,
   applyScale,
   bp,
   bump,
   busy,
   fmtShape,
   fmtShapeHWC,
+  headDefaultArgs,
   inputs,
   isOnnx,
+  isHeadModule,
   ncTouched,
   ncVal,
   sel,
@@ -49,6 +59,7 @@ import {
   statusMsg,
   stale,
   imgsz,
+  version,
   type BPData,
 } from "./state";
 
@@ -82,10 +93,21 @@ watch(
   () => [bp.nodes.length, bp.hist.length],
   () => syncForm(),
 );
+watch(
+  () => {
+    void version.value;
+    const n = bp.nodes[sel.value];
+    return n ? [sel.value, n.from.join(","), n.module, n.args.map(String).join(","), n.repeat] : [sel.value];
+  },
+  () => syncForm(),
+);
 
-const selectedNode = computed(() => (sel.value >= 0 ? bp.nodes[sel.value] : null));
+const selectedNode = computed(() => {
+  void version.value;
+  return sel.value >= 0 ? bp.nodes[sel.value] : null;
+});
 const dirty = computed(() => {
-  void versionTick.value;
+  void version.value;
   return dirtyCount();
 });
 const versionTick = ref(0);
@@ -95,7 +117,7 @@ watch(
 );
 
 const chips = computed(() => {
-  void versionTick.value;
+  void version.value;
   if (isOnnx()) return `ONNX · ${bp.nodes.length} 组 · ${(bp.data?.params_total || 0).toLocaleString()} params`;
   return `nc=${ncVal.value == null ? "?" : ncVal.value} · ${act.value} · ${bp.nodes.length} layers · ${(bp.data?.params_total || 0).toLocaleString()} params`;
 });
@@ -103,6 +125,165 @@ const chips = computed(() => {
 const fname = computed(() => bp.data?.source.name || "");
 const srcRel = computed(() => bp.data?.source.rel || bp.data?.source.path || "");
 const actOptions = computed(() => (ACTS.includes(act.value) ? ACTS : [act.value, ...ACTS]));
+
+// ---- extra structure editing controls ----
+const isLast = computed(() => sel.value >= 0 && sel.value === bp.nodes.length - 1);
+const fromChips = computed(() => {
+  void version.value;
+  const n = selectedNode.value;
+  if (!n) return [];
+  return n.from.map((f, k) => ({ k, abs: f < 0 ? sel.value + f : f }));
+});
+const fromCandidates = computed(() => {
+  void version.value;
+  const n = selectedNode.value;
+  if (!n) return [];
+  const abs = n.from.map((f) => (f < 0 ? sel.value + f : f));
+  const lastHead = sel.value === bp.nodes.length - 1 && isHeadModule(n.module);
+  const out: number[] = [];
+  for (let k = -1; k < sel.value; k++) {
+    if (abs.includes(k)) continue;
+    if (lastHead && k === -1) continue;
+    out.push(k);
+  }
+  return out;
+});
+const fromPick = ref(-1);
+const headPick = ref(-1);
+const headType = computed(() => {
+  void version.value;
+  const n = selectedNode.value;
+  return n && isHeadModule(n.module) ? n.module : "custom";
+});
+watch(
+  fromCandidates,
+  (list) => {
+    if (!list.includes(fromPick.value)) fromPick.value = list[0] ?? -1;
+  },
+  { immediate: true },
+);
+watch(
+  fromCandidates,
+  (list) => {
+    if (!list.includes(headPick.value)) headPick.value = list[0] ?? -1;
+  },
+  { immediate: true },
+);
+
+function removeFrom(k: number) {
+  if (sel.value < 0) return;
+  const n = bp.nodes[sel.value];
+  if (n.from.length <= 1) return setStatus("至少保留一个输入", true);
+  push();
+  n.from.splice(k, 1);
+  invalidate();
+  bump();
+  syncForm();
+}
+
+function addFrom() {
+  if (sel.value < 0 || !fromCandidates.value.length) return setStatus("没有可添加的层", true);
+  push();
+  bp.nodes[sel.value].from.push(fromPick.value);
+  invalidate();
+  bump();
+  syncForm();
+}
+
+function setFromPrev() {
+  if (sel.value < 0) return;
+  push();
+  bp.nodes[sel.value].from = sel.value > 0 ? [sel.value - 1] : [-1];
+  invalidate();
+  bump();
+  syncForm();
+}
+
+function setFromImage() {
+  if (sel.value < 0) return;
+  if (isLast.value && isHeadModule(bp.nodes[sel.value].module)) return setStatus("输出头不能直接接图像", true);
+  push();
+  bp.nodes[sel.value].from = [-1];
+  invalidate();
+  bump();
+  syncForm();
+}
+
+function onHeadTypeChange(ev: Event) {
+  const value = (ev.target as HTMLSelectElement).value;
+  if (value === "custom") return setStatus("直接修改 module/args 定义自定义输出头");
+  if (sel.value >= 0) setHeadType(sel.value, value);
+}
+
+function addDetectScale() {
+  if (sel.value < 0 || !fromCandidates.value.length) return setStatus("没有可添加的层", true);
+  addHeadScale(sel.value, headPick.value);
+}
+
+function removeWholeHead() {
+  if (sel.value < 0) return;
+  if (!confirm("删除整个输出头？模型将暂时没有输出头，可之后重新追加。")) return;
+  removeOutputHead(sel.value);
+}
+
+const showAdd = ref(false);
+const addAnchor = ref(-1);
+const addForm = ref({ module: "Conv", position: "after", section: "backbone", repeat: 1, from: "", args: "64, 3, 1" });
+const addHint = ref("");
+
+function defaultArgsText(module: string) {
+  return (MOD_DEFAULTS[module] || ["nc"]).map((v) => (v === null ? "None" : v)).join(", ");
+}
+
+function openAdd(anchor: number, position = "after", section?: string, module = "Conv") {
+  if (isOnnx()) return;
+  addAnchor.value = Number.isInteger(anchor) ? anchor : -1;
+  const op = position || "after";
+  const sec =
+    section || (op === "end_backbone" ? "backbone" : op === "before_head" ? "head" : bp.nodes[addAnchor.value]?.section || "backbone");
+  addForm.value = { module, position: op, section: sec, repeat: 1, from: "", args: defaultArgsText(module) };
+  updateAddDefaults();
+  showAdd.value = true;
+}
+
+function updateAddDefaults() {
+  const op = addForm.value.position;
+  let sec = addForm.value.section;
+  if (op === "end_backbone") sec = "backbone";
+  if (op === "before_head") sec = "head";
+  addForm.value.section = sec;
+  const boundary = bp.nodes.findIndex((n) => n.section === "head");
+  const bound = boundary < 0 ? bp.nodes.length : boundary;
+  let idx: number;
+  if (op === "after") idx = addAnchor.value + 1;
+  else if (op === "before_head") idx = bp.nodes.length ? bp.nodes.length - 1 : 0;
+  else if (op === "end_backbone") idx = bound;
+  else idx = bp.nodes.length;
+  idx = sec === "backbone" ? Math.min(idx, bound) : Math.max(idx, bound);
+  idx = Math.max(0, Math.min(idx, bp.nodes.length));
+  addForm.value.from = idx > 0 ? String(idx - 1) : "-1";
+  addHint.value = "将插入到索引 " + idx + "，段 " + sec + "；from 默认指向上一层。";
+}
+
+function onAddModuleChange() {
+  addForm.value.args = defaultArgsText(addForm.value.module);
+}
+
+function submitAdd() {
+  const ok = insertModule({
+    anchor: addAnchor.value,
+    position: addForm.value.position,
+    section: addForm.value.section,
+    module: addForm.value.module,
+    repeat: addForm.value.repeat,
+    fromText: addForm.value.from,
+    argsText: addForm.value.args,
+  });
+  if (ok) {
+    showAdd.value = false;
+    syncForm();
+  }
+}
 
 // ---- context menu ----
 const menu = ref<{ x: number; y: number; title: string; items: { label: string; run: () => void; disabled?: boolean }[] } | null>(null);
@@ -138,10 +319,16 @@ function openNodeMenu(ev: MouseEvent, i: number) {
   const last = i === bp.nodes.length - 1;
   const items: any[] = [
     { label: "编辑节点", run: () => select(i) },
-    { label: "下方插入一层", disabled: last, run: () => insertAfter(i) },
+    { label: last ? "输出头前插入模块…" : "插入模块…", run: () => openAdd(i, last ? "before_head" : "after") },
+    { label: "快速插入 Conv", disabled: last, run: () => insertAfter(i) },
     { label: "删除该层", disabled: last, run: () => removeNode(i) },
     { label: "复位节点位置", disabled: !bp.nodes[i].pos, run: () => resetNodePos(i) },
   ];
+  if (last) items.push({ label: "删除整个输出头…", run: () => removeWholeHead() });
+  const lastIndex = bp.nodes.length - 1;
+  if (last && !isHeadModule(bp.nodes[lastIndex].module)) {
+    items.push({ label: "追加输出头…", run: () => openAdd(lastIndex, "end", "head", "Detect") });
+  }
   if (online()) {
     items.push({ label: bp.expansions[i] ? "收起内部结构" : "展开内部结构", run: () => toggleExpand(i) });
   }
@@ -157,7 +344,18 @@ function openDetectMenu(ev: MouseEvent, anchor: number, label: string) {
   const count = inputs(bp.nodes[last], last).length;
   const items: any[] = [
     { label: "编辑输出头", run: () => select(last) },
+    {
+      label: "添加检测尺度",
+      run: () => {
+        select(last);
+        void nextTick(() => {
+          const el = document.getElementById("bp-head-pick") as HTMLSelectElement | null;
+          el?.focus();
+        });
+      },
+    },
     { label: `删除 ${label} 头`, disabled: count <= 1, run: () => removeHeadScale(anchor, label) },
+    { label: "删除整个输出头…", run: () => removeWholeHead() },
   ];
   if (online()) {
     items.push({ label: bp.expansions[last] ? "收起内部结构" : "展开内部结构", run: () => toggleExpand(last) });
@@ -171,6 +369,12 @@ function onCanvasContext(ev: MouseEvent) {
   hideTip();
   select(-1);
   showMenu(ev.clientX, ev.clientY, "画布", [
+    { label: "插入模块…", disabled: isOnnx(), run: () => openAdd(sel.value >= 0 ? sel.value : bp.nodes.length - 1, sel.value >= 0 ? "after" : "before_head") },
+    {
+      label: "追加输出头…",
+      disabled: isOnnx() || !bp.nodes.length || isHeadModule(bp.nodes[bp.nodes.length - 1].module),
+      run: () => openAdd(bp.nodes.length - 1, "end", "head", "Detect"),
+    },
     { label: "适应窗口", run: () => fit(true) },
     { label: "重置视图", run: () => fit(false) },
     { label: "取消选择", run: () => select(-1) },
@@ -256,7 +460,24 @@ function startNodeDrag(ev: PointerEvent, i: number) {
   dragState.nodeDrag = { i, start: svgPoint(ev), origin: { x: p.x, y: p.y }, moved: false };
 }
 
+function startLinkDrag(ev: PointerEvent, i: number) {
+  if (isOnnx() || ev.button !== 0) return;
+  ev.preventDefault();
+  ev.stopPropagation();
+  hideTip();
+  const pt = svgPoint(ev);
+  bp.linkDrag = { from: i, x: pt.x, y: pt.y };
+  redraw();
+}
+
 function onWindowMove(ev: PointerEvent) {
+  if (bp.linkDrag) {
+    const pt = svgPoint(ev);
+    bp.linkDrag.x = pt.x;
+    bp.linkDrag.y = pt.y;
+    redraw();
+    return;
+  }
   if (dragState.pan) {
     bp.view.x = dragState.pan.vx + (ev.clientX - dragState.pan.x);
     bp.view.y = dragState.pan.vy + (ev.clientY - dragState.pan.y);
@@ -283,7 +504,17 @@ function pushGuard() {
   push();
 }
 
-function onWindowUp() {
+function onWindowUp(ev: PointerEvent) {
+  if (bp.linkDrag) {
+    const hit = document.elementFromPoint(ev.clientX, ev.clientY);
+    const targetEl = hit && (hit as Element).closest ? (hit as Element).closest("[data-node]") : null;
+    const target = targetEl ? Number((targetEl as HTMLElement).dataset.node) : -1;
+    const from = bp.linkDrag.from;
+    bp.linkDrag = null;
+    if (target >= 0) connectLayers(from, target);
+    redraw();
+    return;
+  }
   if (dragState.nodeDrag?.moved) {
     setStatus(`已移动节点 #${dragState.nodeDrag.i}（双击复位）`);
     dragState.lastTap = { i: -1, t: 0 };
@@ -331,6 +562,7 @@ function redraw() {
 watch(
   () => [
     bp.nodes,
+    version.value,
     sel.value,
     bp.detailOn,
     act.value,
@@ -392,13 +624,13 @@ function applyInspector() {
 const fromAbsHint = computed(() => absFrom(form.value.from, sel.value));
 
 const consumerList = computed(() => {
-  void versionTick.value;
+  void version.value;
   if (sel.value < 0) return [];
   return edges().filter((e) => e[0] === sel.value).map((e) => e[1]);
 });
 
 const expandRows = computed(() => {
-  void versionTick.value;
+  void version.value;
   const ex = sel.value >= 0 ? bp.expansions[sel.value] : null;
   return ex?.rows || [];
 });
@@ -444,6 +676,7 @@ setHandlers({
   openNodeMenu,
   openDetectMenu,
   startNodeDrag,
+  startLinkDrag,
   resetNodePos,
   showTip,
   hideTip,
@@ -451,8 +684,9 @@ setHandlers({
 
 function loadData(data: BPData) {
   bp.data = data;
-  bp.nodes = data.nodes.map((n) => ({ ...n, from: n.from.slice(), args: n.args.slice() }));
+  bp.nodes = data.nodes.map((n) => ({ ...n, from: n.from.slice(), args: n.args.slice(), origin: n.i }));
   bp.original = data.nodes.map((n) => ({ ...n, from: n.from.slice(), args: n.args.slice() }));
+  bp.linkDrag = null;
   bp.hist = [];
   bp.future = [];
   bp.expansions = {};
@@ -557,6 +791,7 @@ defineExpose({ downloadYAML, copyYAML, toYAML });
       <span class="bp-spacer"></span>
       <button v-if="!isOnnx()" class="bp-btn" :disabled="!bp.hist.length" title="Ctrl+Z" @click="undo()">撤销</button>
       <button v-if="!isOnnx()" class="bp-btn" @click="resetAll()">还原</button>
+      <button v-if="!isOnnx()" class="bp-btn" @click="openAdd(sel >= 0 ? sel : bp.nodes.length - 1, sel >= 0 && sel < bp.nodes.length - 1 ? 'after' : 'before_head')">添加模块</button>
       <button class="bp-btn" @click="copyYAML()">复制 YAML</button>
       <button v-if="!isOnnx()" class="bp-btn" @click="saveDefault()">保存</button>
       <button v-if="!isOnnx()" class="bp-btn" @click="doSaveAs()">另存为</button>
@@ -638,6 +873,25 @@ defineExpose({ downloadYAML, copyYAML, toYAML });
             <input v-model="form.from" class="bp-input" />
             <div class="bp-hint-text">绝对层号：{{ fromAbsHint }}</div>
           </div>
+          <div class="bp-row">
+            <label>输入来源（点击 × 移除）</label>
+            <div class="bp-fchips">
+              <span v-for="chip in fromChips" :key="chip.k" class="bp-fchip">
+                {{ chip.abs === -1 ? "img" : "#" + chip.abs }}
+                <button type="button" @click="removeFrom(chip.k)">×</button>
+              </span>
+            </div>
+            <div class="bp-two">
+              <select v-model.number="fromPick" class="bp-input">
+                <option v-for="k in fromCandidates" :key="k" :value="k">{{ k === -1 ? "img（-1）" : "#" + k }}</option>
+              </select>
+              <button class="bp-btn" type="button" @click="addFrom">连接</button>
+            </div>
+            <div class="bp-btnrow">
+              <button class="bp-btn" type="button" @click="setFromPrev">上一层</button>
+              <button class="bp-btn" type="button" @click="setFromImage">图像</button>
+            </div>
+          </div>
           <div class="bp-two">
             <div class="bp-row"><label>repeat</label><input v-model.number="form.rep" class="bp-input" type="number" min="1" /></div>
             <div class="bp-row">
@@ -654,6 +908,35 @@ defineExpose({ downloadYAML, copyYAML, toYAML });
           </div>
           <div class="bp-row"><label>行尾注释</label><input v-model="form.cmt" class="bp-input" /></div>
 
+          <div v-if="isLast && selectedNode" class="bp-headbox">
+            <h5>输出头</h5>
+            <div class="bp-row">
+              <label>类型</label>
+              <select class="bp-input" :value="headType" @change="onHeadTypeChange">
+                <option v-for="t in HEAD_TYPES" :key="t" :value="t">{{ t }}</option>
+                <option value="custom">custom</option>
+              </select>
+            </div>
+            <div class="bp-row">
+              <label>添加检测尺度</label>
+              <div class="bp-two">
+                <select id="bp-head-pick" v-model.number="headPick" class="bp-input">
+                  <option v-for="k in fromCandidates" :key="k" :value="k">{{ k === -1 ? "img" : "#" + k }}</option>
+                </select>
+                <button class="bp-btn" type="button" @click="addDetectScale">添加</button>
+              </div>
+            </div>
+            <div class="bp-hint-text">自定义头：直接修改下方 module/args；已有尺度可在输入来源里删除。</div>
+            <div class="bp-btnrow">
+              <button class="bp-btn" type="button" @click="removeWholeHead">删除整个输出头</button>
+            </div>
+          </div>
+
+          <div v-if="isLast && selectedNode && !isHeadModule(selectedNode.module)" class="bp-btnrow">
+            <button class="bp-btn" type="button" @click="appendOutputHead('Detect')">追加 Detect 输出头</button>
+            <button class="bp-btn" type="button" @click="openAdd(sel, 'end', 'head', 'Detect')">自定义输出头…</button>
+          </div>
+
           <div class="bp-row" v-if="online()">
             <label>内部结构</label>
             <button class="bp-btn" @click="toggleExpand(sel)">{{ showExpandTree && bp.expansions[sel] ? "收起" : "展开" }}</button>
@@ -667,8 +950,8 @@ defineExpose({ downloadYAML, copyYAML, toYAML });
 
           <div class="bp-btnrow">
             <button class="bp-btn bp-primary" @click="applyInspector">应用</button>
-            <button class="bp-btn" @click="insertAfter(sel)">下方插入</button>
-            <button class="bp-btn" @click="removeNode(sel)">删除</button>
+            <button class="bp-btn" @click="openAdd(sel, 'after')">插入模块…</button>
+            <button class="bp-btn" :disabled="sel === bp.nodes.length - 1" @click="removeNode(sel)">删除</button>
             <button class="bp-btn" @click="revertNode(sel)">本层还原</button>
           </div>
         </template>
@@ -697,6 +980,56 @@ defineExpose({ downloadYAML, copyYAML, toYAML });
       >
         {{ item.label }}
       </button>
+    </div>
+
+    <div v-if="showAdd" class="bp-modal" @pointerdown.self="showAdd = false">
+      <div class="bp-modal-card">
+        <h3>插入模块</h3>
+        <div class="bp-row">
+          <label>模块</label>
+          <input v-model="addForm.module" class="bp-input" list="bp-mods-all" @change="onAddModuleChange" />
+          <datalist id="bp-mods-all">
+            <option v-for="m in bp.data?.modules || []" :key="m" :value="m"></option>
+          </datalist>
+        </div>
+        <div class="bp-two">
+          <div class="bp-row">
+            <label>位置</label>
+            <select v-model="addForm.position" class="bp-input" @change="updateAddDefaults">
+              <option value="after">选中层之后</option>
+              <option value="before_head">输出头之前</option>
+              <option value="end_backbone">Backbone 末尾</option>
+              <option value="end">追加到末尾</option>
+            </select>
+          </div>
+          <div class="bp-row">
+            <label>所属段</label>
+            <select v-model="addForm.section" class="bp-input" @change="updateAddDefaults">
+              <option value="backbone">backbone</option>
+              <option value="head">head</option>
+            </select>
+          </div>
+        </div>
+        <div class="bp-two">
+          <div class="bp-row">
+            <label>repeat</label>
+            <input v-model.number="addForm.repeat" class="bp-input" type="number" min="1" step="1" />
+          </div>
+          <div class="bp-row">
+            <label>输入来源（逗号分隔，-1=图像）</label>
+            <input v-model="addForm.from" class="bp-input" />
+          </div>
+        </div>
+        <div class="bp-row">
+          <label>args（逗号分隔）</label>
+          <input v-model="addForm.args" class="bp-input" />
+        </div>
+        <div class="bp-hint-text">{{ addHint }}</div>
+        <div class="bp-btnrow">
+          <button class="bp-btn bp-primary" type="button" @click="submitAdd">插入</button>
+          <button class="bp-btn" type="button" @click="showAdd = false">取消</button>
+        </div>
+      </div>
     </div>
   </div>
 </template>

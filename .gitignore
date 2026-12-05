@@ -226,3 +226,4 @@ __marimo__/
 
 # blueprint uploads
 .bp-uploads/
+.bp-defaults/

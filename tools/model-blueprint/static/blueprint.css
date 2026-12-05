@@ -58,3 +58,82 @@
   #ctxmenu button:hover:not(:disabled) { background: rgba(37,99,235,.14); border-color: transparent; }
   #ctxmenu button:disabled { opacity: .4; cursor: default; }
   #ctxmenu .k { color: var(--bp-mut); font-size: 10px; }
+
+  .bp-port {
+    fill: var(--bp-bg);
+    stroke: var(--bp-mut);
+    stroke-width: 1.4;
+    opacity: .75;
+    cursor: crosshair;
+  }
+  .bp-port:hover { fill: var(--bp-acc); stroke: var(--bp-acc); opacity: 1; }
+  .bp-port.in { cursor: default; }
+  .bp-link-temp {
+    fill: none;
+    stroke: var(--bp-acc);
+    stroke-width: 2;
+    stroke-dasharray: 5 4;
+    pointer-events: none;
+  }
+  .fchips { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0; }
+  .fchip {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    border: 1px solid var(--bp-bd);
+    background: var(--bp-card);
+    border-radius: 999px;
+    padding: 1px 5px;
+    font-size: 11px;
+    color: var(--bp-fg);
+  }
+  .fchip button {
+    border: 0;
+    background: none;
+    padding: 0 2px;
+    color: var(--bp-mut);
+    cursor: pointer;
+    line-height: 1;
+  }
+  .fchip button:hover { color: #dc2626; }
+  .headbox {
+    margin-top: 12px;
+    padding: 9px;
+    border: 1px dashed var(--bp-bd);
+    border-radius: 7px;
+    background: color-mix(in srgb, var(--bp-card) 70%, transparent);
+  }
+  .headbox h5 { margin: 0 0 7px; font-size: 11px; font-weight: 600; }
+  #adddlg {
+    position: fixed;
+    inset: 0;
+    z-index: 3000;
+    display: grid;
+    place-items: center;
+    padding: 16px;
+    background: rgba(15, 23, 42, .38);
+  }
+  #adddlg[hidden] { display: none; }
+  .bp-modal-card {
+    width: min(540px, 100%);
+    max-height: calc(100vh - 32px);
+    overflow: auto;
+    background: var(--bp-card);
+    border: 1px solid var(--bp-bd);
+    border-radius: 10px;
+    padding: 14px;
+    box-shadow: 0 24px 70px rgba(0,0,0,.32);
+  }
+  .bp-modal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+  .bp-modal-head h3 { margin: 0; font-size: 13px; font-weight: 600; }
+  .bp-modal-card .row { margin-bottom: 7px; }
+  .bp-modal-card input, .bp-modal-card select {
+    width: 100%;
+    font: inherit;
+    font-size: 12px;
+    color: var(--bp-fg);
+    background: var(--bp-bg);
+    border: 1px solid var(--bp-bd);
+    border-radius: 5px;
+    padding: 5px 7px;
+  }

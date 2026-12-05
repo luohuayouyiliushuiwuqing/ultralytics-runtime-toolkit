@@ -79,7 +79,7 @@ export interface TrainPreflight {
   error?: string;
 }
 
-export interface ModelInfo { path: string; name: string; kind: string; size: number; }
+export interface ModelInfo { path: string; name: string; kind: string; size: number; source?: string; }
 export interface ExportInfo {
   run: string; run_path: string; format: string | null; status: string | null;
   artifact: string | null; artifact_name: string | null; kind: string | null;

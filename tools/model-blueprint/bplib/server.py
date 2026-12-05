@@ -18,6 +18,8 @@ from .onnx_model import collect_onnx
 from .page import render
 
 UPLOAD_DIR = ".bp-uploads"
+DEFAULT_DIR = ".bp-defaults"
+DEFAULT_MODEL = "yolov8.yaml"
 ONNX_SUFFIXES = {".onnx"}
 MODEL_SUFFIXES = YAML_SUFFIXES | ONNX_SUFFIXES
 MAX_UPLOAD = 256 << 20
@@ -66,27 +68,42 @@ def is_model_yaml(path):
     return False
 
 
+def default_model_source():
+    """Return the bundled Ultralytics yolov8.yaml, if the package is importable."""
+    try:
+        import ultralytics
+    except ImportError:
+        return None
+    path = Path(ultralytics.__file__).resolve().parent / "cfg" / "models" / "v8" / DEFAULT_MODEL
+    return path if path.is_file() else None
+
+
+def ensure_default_model(root):
+    """Copy the bundled yolov8.yaml into .bp-defaults once; never scan user roots."""
+    target = root / DEFAULT_DIR / DEFAULT_MODEL
+    source = default_model_source()
+    if source is not None:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if not target.is_file():
+            shutil.copy2(source, target)
+    return target if target.is_file() else None
+
+
 def list_models(root):
-    models = []
-    for path in root.rglob("*"):
-        if path.suffix.lower() not in MODEL_SUFFIXES or not path.is_file():
-            continue
-        rel = path.relative_to(root)
-        if any(part.startswith(".") or part in SKIP_DIRS for part in rel.parts[:-1]):
-            continue
-        if path.suffix.lower() in YAML_SUFFIXES and not is_model_yaml(path):
-            continue
-        st = path.stat()
-        models.append(
-            {
-                "rel": rel.as_posix(),
-                "size": st.st_size,
-                "mtime": datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M"),
-                "kind": "onnx" if path.suffix.lower() in ONNX_SUFFIXES else "yaml",
-            }
-        )
-    models.sort(key=lambda m: m["rel"].lower())
-    return models
+    """Only the default yolov8.yaml; user files are listed separately from .bp-uploads."""
+    path = ensure_default_model(root)
+    if path is None:
+        return []
+    st = path.stat()
+    return [
+        {
+            "rel": path.relative_to(root).as_posix(),
+            "size": st.st_size,
+            "mtime": datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M"),
+            "kind": "yaml",
+            "source": "default",
+        }
+    ]
 
 
 def list_uploads(root):
@@ -106,6 +123,7 @@ def list_uploads(root):
                 "size": st.st_size,
                 "mtime": datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M"),
                 "kind": "onnx" if item.suffix.lower() in ONNX_SUFFIXES else "yaml",
+                "source": "upload",
             }
         )
     models.sort(key=lambda m: m["mtime"], reverse=True)
@@ -116,7 +134,11 @@ def model_rows(models, empty):
     return "\n".join(
         '<li><a href="/edit?path={}">{}{}</a><span>{} KB · {}</span></li>'.format(
             urllib.parse.quote(m["rel"]),
-            '<i class="tag">ONNX</i>' if m.get("kind") == "onnx" else "",
+            '<i class="tag">默认</i>'
+            if m.get("source") == "default"
+            else '<i class="tag">ONNX</i>'
+            if m.get("kind") == "onnx"
+            else '<i class="tag">导入</i>',
             html.escape(m["rel"]),
             max(1, round(m["size"] / 1024)),
             m["mtime"],
@@ -129,9 +151,11 @@ def model_index_html(root, imgsz):
     models = list_models(root)
     uploads = list_uploads(root)
     upload_rows = (
-        f'<h2>已导入</h2><div class="card"><ul>{model_rows(uploads, "")}</ul></div>\n' if uploads else ""
+        f'<h2>已导入</h2><div class="card"><ul class="model-list">{model_rows(uploads, "")}</ul></div>\n'
+        if uploads
+        else ""
     )
-    rows = model_rows(models, "root 下没有找到模型文件（.yaml/.yml/.onnx）")
+    default_rows = f'<h2>默认模型</h2><div class="card"><ul class="model-list">{model_rows(models, "默认 yolov8.yaml 不可用（请检查 ultralytics 安装）")}</ul></div>\n'
     head = """<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><title>YOLO 蓝图 · 模型列表</title>
 <style>
@@ -181,18 +205,15 @@ a:hover { text-decoration: underline; }
 <span>支持 .yaml / .yml / .onnx；浏览器不会提供本地绝对路径，导入后保存为 root/.bp-uploads/ 下的副本（上限 256 MB）</span></div>
 <input id="file" type="file" accept=".yaml,.yml,.onnx" style="display:none">
 <div id="msg"></div>
-<p class="sub">root <code>{root}</code> · {count} 个模型文件 · YAML 形状按 imgsz={imgsz} 计算 · <a href="/">刷新</a></p>
-{uploads}
+<p class="sub">root <code>{root}</code> · 默认 yolov8.yaml + 已导入 {upload_count} 个 · 不自动扫描目录 · YAML 形状按 imgsz={imgsz} 计算 · <a href="/">刷新</a></p>
+{uploads}{defaults}
 <input class="filter" id="q" placeholder="过滤路径…">
-<div class="card"><ul id="list">
-{rows}
-</ul></div>
 """.format(
         root=html.escape(str(root)),
-        count=len(models),
+        upload_count=len(uploads),
         imgsz=imgsz,
         uploads=upload_rows,
-        rows=rows,
+        defaults=default_rows,
     )
     script = """
 <script>
@@ -225,7 +246,7 @@ async function send(f) {
   } catch (err) { msg.textContent = '导入失败：' + err; msg.className = 'err'; }
 }
 const q = document.getElementById('q');
-const items = [...document.querySelectorAll('#list li')];
+const items = [...document.querySelectorAll('.model-list li')];
 q.addEventListener('input', () => {
   const v = q.value.trim().toLowerCase();
   items.forEach((li) => { li.style.display = !v || li.textContent.toLowerCase().includes(v) ? '' : 'none'; });

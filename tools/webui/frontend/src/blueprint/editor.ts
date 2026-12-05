@@ -5,8 +5,10 @@ import {
   bp,
   bump,
   busy,
+  headDefaultArgs,
   imgsz,
   inputs,
+  isHeadModule,
   isOnnx,
   ncTouched,
   ncVal,
@@ -93,9 +95,17 @@ export function applyFields(form: { from: string; rep: number; mod: string; args
   if (!rep || rep < 1) return setStatus("repeat 必须是 >=1 的整数", true);
   if (!mod) return setStatus("module 不能为空", true);
   push();
+  let nextFrom = from.map(Number);
+  if (sel.value === bp.nodes.length - 1 && isHeadModule(mod) && nextFrom.length === 1) {
+    const abs = nextFrom[0] < 0 ? sel.value + nextFrom[0] : nextFrom[0];
+    if (abs === -1 && sel.value > 0) nextFrom = [sel.value - 1];
+  }
+  const nextSection =
+    sel.value === bp.nodes.length - 1 && isHeadModule(mod) ? "head" : bp.nodes[sel.value].section;
   bp.nodes[sel.value] = {
     ...bp.nodes[sel.value],
-    from: from.map(Number),
+    section: nextSection,
+    from: nextFrom,
     repeat: rep,
     module: mod,
     args: parseArgs(form.args),
@@ -125,6 +135,7 @@ export function insertAfter(i: number) {
     type: "Conv",
     shape: null,
     params: null,
+    origin: null,
   });
   renumber();
   invalidate();
@@ -138,7 +149,10 @@ export function removeNode(i: number) {
   push();
   bp.nodes.splice(i, 1);
   bp.nodes.forEach((n) => {
-    n.from = n.from.map((f) => (f > i ? f - 1 : f));
+    n.from = n.from
+      .filter((f) => (f < 0 ? true : f !== i))
+      .map((f) => (f > i ? f - 1 : f));
+    if (!n.from.length) n.from = [-1];
   });
   renumber();
   invalidate();
@@ -148,9 +162,11 @@ export function removeNode(i: number) {
 }
 
 export function revertNode(i: number) {
+  const node = bp.nodes[i];
+  const source = node?.origin == null ? null : bp.original[node.origin];
+  if (!source) return setStatus("这是新插入的层，无法还原到原模型", true);
   push();
-  const o = bp.original[i];
-  bp.nodes[i] = { ...o, from: o.from.slice(), args: o.args.slice() };
+  bp.nodes[i] = { ...source, from: source.from.slice(), args: source.args.slice(), origin: node.origin };
   invalidate();
   bump();
 }
@@ -175,9 +191,159 @@ export function removeHeadScale(anchor: number, label: string) {
   bump();
 }
 
+export function addHeadScale(i: number, anchor: number) {
+  const head = bp.nodes[i];
+  if (!head || !Number.isFinite(anchor)) return;
+  const abs = head.from.map((f) => (f < 0 ? i + f : f));
+  if (abs.includes(anchor)) return setStatus("这个尺度已经存在", true);
+  push();
+  head.from.push(anchor);
+  invalidate();
+  sel.value = i;
+  bump();
+  setStatus("已添加检测尺度 #" + anchor);
+}
+
+export function setHeadType(i: number, module: string) {
+  const head = bp.nodes[i];
+  if (!head) return;
+  push();
+  head.module = module;
+  head.args = headDefaultArgs(module);
+  head.section = "head";
+  if (i > 0 && head.from.length === 1) {
+    const abs = head.from[0] < 0 ? i + head.from[0] : head.from[0];
+    if (abs === -1) head.from = [i - 1];
+  }
+  invalidate();
+  bump();
+  setStatus("输出头已切换为 " + module);
+}
+
+export function appendOutputHead(module = "Detect") {
+  const idx = bp.nodes.length;
+  if (idx && isHeadModule(bp.nodes[idx - 1].module)) {
+    return setStatus("已有输出头：请编辑现有头或先删除", true);
+  }
+  push();
+  bp.nodes.push({
+    i: idx,
+    section: "head",
+    from: idx ? [idx - 1] : [-1],
+    repeat: 1,
+    module,
+    args: headDefaultArgs(module),
+    comment: "",
+    lead: [],
+    type: module,
+    shape: null,
+    params: null,
+    origin: null,
+  });
+  renumber();
+  invalidate();
+  sel.value = idx;
+  bump();
+  setStatus("已追加输出头 " + module);
+}
+
+export function removeOutputHead(i: number) {
+  if (i !== bp.nodes.length - 1) return;
+  if (bp.nodes.length <= 1) return setStatus("至少保留一层", true);
+  push();
+  bp.nodes.pop();
+  renumber();
+  invalidate();
+  sel.value = -1;
+  bump();
+  setStatus("已删除输出头，可重新追加");
+}
+
+export function insertModule(opts: {
+  anchor: number;
+  position: string;
+  section: string;
+  module: string;
+  repeat: number;
+  fromText: string;
+  argsText: string;
+}): boolean {
+  const module = opts.module.trim();
+  if (!module) {
+    setStatus("module 不能为空", true);
+    return false;
+  }
+  if (!opts.repeat || opts.repeat < 1) {
+    setStatus("repeat 必须是 >=1 的整数", true);
+    return false;
+  }
+  let sec = opts.section;
+  if (isHeadModule(module)) sec = "head";
+  const boundary = bp.nodes.findIndex((n) => n.section === "head");
+  const bound = boundary < 0 ? bp.nodes.length : boundary;
+  let idx: number;
+  if (opts.position === "after") idx = opts.anchor + 1;
+  else if (opts.position === "before_head") idx = bp.nodes.length ? bp.nodes.length - 1 : 0;
+  else if (opts.position === "end_backbone") idx = bound;
+  else idx = bp.nodes.length;
+  idx = sec === "backbone" ? Math.min(idx, bound) : Math.max(idx, bound);
+  idx = Math.max(0, Math.min(idx, bp.nodes.length));
+  if (idx === bp.nodes.length && bp.nodes.length && isHeadModule(bp.nodes[bp.nodes.length - 1].module)) {
+    setStatus("已有输出头：普通层不能插到它后面；请用“输出头之前”，或先删除输出头", true);
+    return false;
+  }
+  if (isHeadModule(module) && idx !== bp.nodes.length) {
+    setStatus("Detect/Segment/Pose/OBB/Classify 只能作为最后一层输出头", true);
+    return false;
+  }
+  const raw = (opts.fromText.match(/-?[0-9]+/g) || []).map(Number);
+  let from = raw.filter((f) => f === -1 || (f >= 0 && f < idx));
+  if (!from.length) from = idx > 0 ? [idx - 1] : [-1];
+  push();
+  bp.nodes.forEach((n) => {
+    n.from = n.from.map((f) => (f >= idx ? f + 1 : f));
+  });
+  bp.nodes.splice(idx, 0, {
+    i: idx,
+    section: sec,
+    from,
+    repeat: opts.repeat,
+    module,
+    args: parseArgs(opts.argsText),
+    comment: "",
+    lead: [],
+    type: module,
+    shape: null,
+    params: null,
+    origin: null,
+  });
+  renumber();
+  invalidate();
+  sel.value = idx;
+  bump();
+  setStatus("已插入 #" + idx + " " + module);
+  return true;
+}
+
+export function connectLayers(from: number, target: number) {
+  if (from === target) return setStatus("不能连接到自身", true);
+  if (from > target) return setStatus("只能连接到后面的层（YAML from 不能引用未来层）", true);
+  const node = bp.nodes[target];
+  if (!node) return;
+  const abs = node.from.map((f) => (f < 0 ? target + f : f));
+  if (abs.includes(from)) return setStatus("这两个层已经连接", true);
+  push();
+  if (node.from.length === 1 && abs[0] === -1 && target > 0) node.from = [];
+  node.from.push(from);
+  invalidate();
+  sel.value = target;
+  bump();
+  setStatus("已连接 #" + from + " → #" + target);
+}
+
 export function resetAll() {
   push();
-  bp.nodes = bp.data!.nodes.map((n) => ({ ...n, from: n.from.slice(), args: n.args.slice() }));
+  bp.nodes = bp.data!.nodes.map((n) => ({ ...n, from: n.from.slice(), args: n.args.slice(), origin: n.i }));
   stale.value = false;
   sel.value = -1;
   setStatus("已还原");

@@ -56,10 +56,13 @@ function openNodeMenu(e, i) {
   const last = i === nodes.length - 1;
   const items = [
     { label: '编辑节点', run: () => select(i) },
-    { label: '下方插入一层', disabled: last, run: () => insertAfter(i) },
+    { label: last ? '输出头前插入模块…' : '插入模块…', run: () => openAddModule(i, last ? 'before_head' : 'after') },
+    { label: '快速插入 Conv', disabled: last, run: () => insertAfter(i) },
     { label: '删除该层', disabled: last, run: () => removeNode(i) },
     { label: '复位节点位置', disabled: !nodes[i].pos, run: () => resetNodePos(i) },
   ];
+  if (last) items.push({ label: '删除整个输出头…', run: () => removeOutputHead(last) });
+  if (last && !isHeadModule(nodes[last].module)) items.push({ label: '追加输出头…', run: () => openAddModule(last, 'end', 'head', 'Detect') });
   if (ONLINE) items.push({ label: expansions[i] ? '收起内部结构' : '展开内部结构', run: () => toggleExpand(i) });
   showCtxMenu(e.clientX, e.clientY, `#${i} · ${nodes[i].module}`, items);
 }
@@ -72,7 +75,9 @@ function openDetectMenu(e, anchor, label) {
   const count = inputs(nodes[last], last).length;
   const items = [
     { label: '编辑输出头', run: () => select(last) },
+    { label: '添加检测尺度', run: () => { select(last); setTimeout(() => { const el = $('#head_pick'); if (el) el.focus(); }, 0); } },
     { label: `删除 ${label} 头`, disabled: count <= 1, run: () => removeHeadScale(anchor, label) },
+    { label: '删除整个输出头…', run: () => removeOutputHead(last) },
   ];
   if (ONLINE) items.push({ label: expansions[last] ? '收起内部结构' : '展开内部结构', run: () => toggleExpand(last) });
   showCtxMenu(e.clientX, e.clientY, `${nodes[last].module} · ${label}`, items);
@@ -99,6 +104,8 @@ $('#canvas').addEventListener('contextmenu', (e) => {
   hideNodeTip();
   select(-1);
   showCtxMenu(e.clientX, e.clientY, '画布', [
+    { label: '插入模块…', disabled: IS_ONNX, run: () => openAddModule(sel >= 0 ? sel : nodes.length - 1, sel >= 0 ? 'after' : 'before_head') },
+    { label: '追加输出头…', disabled: IS_ONNX || !nodes.length || isHeadModule(nodes[nodes.length - 1].module), run: () => openAddModule(nodes.length - 1, 'end', 'head', 'Detect') },
     { label: '适应窗口', run: () => fit(true) },
     { label: '重置视图', run: () => fit(false) },
     { label: '取消选择', run: () => select(-1) },

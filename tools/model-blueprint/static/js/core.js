@@ -1,6 +1,36 @@
 
 const DATA = __MODEL_JSON__;
 const MODS = DATA.modules;
+const HEAD_TYPES = ['Detect', 'Segment', 'Pose', 'OBB', 'Classify'];
+const HEAD_ARGS = {
+  Detect: ['nc'],
+  Segment: ['nc'],
+  Pose: ['nc'],
+  OBB: ['nc'],
+  Classify: ['nc'],
+};
+const MOD_DEFAULTS = {
+  Conv: [64, 3, 1],
+  DWConv: [64, 3, 1],
+  C2f: [64, 1, true],
+  C3: [64, 1, true],
+  C3k2: [64, 1, false],
+  SPPF: [64, 5],
+  SPP: [64, 5],
+  Concat: [1],
+  Upsample: [null, 2],
+  Resize: [null, 2],
+  MaxPool: [2, 2],
+  Add: [],
+  Mul: [],
+  Detect: ['nc'],
+  Segment: ['nc'],
+  Pose: ['nc'],
+  OBB: ['nc'],
+  Classify: ['nc'],
+};
+function isHeadModule(name) { return HEAD_TYPES.includes(name); }
+function headDefaultArgs(name) { return (HEAD_ARGS[name] || ['nc']).slice(); }
 const KIND = DATA.kind === 'onnx' ? 'onnx' : 'yaml';
 const IS_ONNX = KIND === 'onnx';
 const $ = (s) => document.querySelector(s);
@@ -21,7 +51,7 @@ function applyScale(on) {
 try { applyScale(localStorage.getItem('bp.detail') === '1'); } catch (e) { applyScale(false); }
 
 const ONLINE = !!DATA.online;
-let nodes = DATA.nodes.map((n) => ({ ...n, from: n.from.slice(), args: n.args.slice() }));
+let nodes = DATA.nodes.map((n) => ({ ...n, from: n.from.slice(), args: n.args.slice(), origin: n.i }));
 let sel = -1;
 let view = { x: 24, y: 24, k: 1 };
 let hist = [], future = [];
@@ -31,6 +61,7 @@ let ncTouched = false;
 let imgsz = IS_ONNX ? 0 : (Number(DATA.meta.imgsz) || 640);
 let expansions = {};
 let lastLayout = null;
+let linkDrag = null;
 const ACTS = ['nn.SiLU()', 'nn.ReLU()', 'nn.LeakyReLU(0.1)', 'nn.GELU()', 'nn.Mish()', 'nn.Hardswish()', 'nn.ReLU6()'];
 let act = DATA.meta.activation || 'nn.SiLU()';
 
