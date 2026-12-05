@@ -293,7 +293,7 @@ def run_preflight(payload):
         config_path.unlink(missing_ok=True)
 
 
-def start_job(payload):
+def start_job(payload, owner=None, on_finish=None):
     config = build_config(payload)
     out = Path(config["out"])
     job_id = uuid.uuid4().hex[:12]
@@ -307,6 +307,8 @@ def start_job(payload):
         "config": str(config_path),
         "out": str(out),
         "log": [],
+        "owner": owner,
+        "on_finish": on_finish,
     }
     with JOBS_LOCK:
         JOBS[job_id] = job
@@ -348,6 +350,12 @@ def _run_job(job, config_path):
         append_log(job, job["error"])
     finally:
         job.pop("process", None)
+        callback = job.get("on_finish")
+        if callable(callback):
+            try:
+                callback()
+            except Exception:
+                pass
 
 
 def cancel_job(job_id):

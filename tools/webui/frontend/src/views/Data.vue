@@ -11,6 +11,10 @@ const rows = ref<DataItem[]>([]);
 const error = ref("");
 const detail = ref<any>(null);
 const showDetail = ref(false);
+const fileInput = ref<HTMLInputElement | null>(null);
+const uploading = ref(false);
+const uploadError = ref("");
+const uploadMessage = ref("");
 
 async function loadRows() {
   try {
@@ -23,6 +27,31 @@ async function loadRows() {
 async function openDetail(row: DataItem) {
   detail.value = await getJSON<any>(`/api/data/detail?path=${encodeURIComponent(row.path)}`);
   showDetail.value = true;
+}
+
+async function uploadDataset(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (!file) return;
+  uploading.value = true;
+  uploadError.value = "";
+  uploadMessage.value = "";
+  try {
+    const response = await fetch("/api/data/upload", {
+      method: "POST",
+      headers: { "X-Filename": encodeURIComponent(file.name) },
+      body: file,
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail || "上传失败");
+    uploadMessage.value = "已上传并解压到 " + data.path;
+    await loadRows();
+  } catch (e) {
+    uploadError.value = String(e);
+  } finally {
+    uploading.value = false;
+    input.value = "";
+  }
 }
 
 const columns = [
@@ -212,6 +241,23 @@ onMounted(() => {
     <n-tabs v-model:value="tab" type="line" animated>
       <!-- ========== browse ========== -->
       <n-tab-pane name="browse" tab="数据浏览">
+        <n-card title="数据集上传" size="small" style="margin-bottom: 12px">
+          <n-space align="center" style="flex-wrap: wrap">
+            <n-button :loading="uploading" @click="fileInput?.click()">上传压缩包</n-button>
+            <input
+              ref="fileInput"
+              type="file"
+              accept=".zip,.tar,.tar.gz,.tgz"
+              style="display: none"
+              @change="uploadDataset"
+            />
+            <n-text depth="3" style="font-size: 12px">
+              解压到当前用户 data/，单包 256 MB，支持 zip / tar.gz / tgz
+            </n-text>
+          </n-space>
+          <n-alert v-if="uploadError" type="error" :title="uploadError" style="margin-top: 8px" />
+          <n-alert v-if="uploadMessage" type="success" :title="uploadMessage" style="margin-top: 8px" />
+        </n-card>
         <n-data-table :columns="columns" :data="rows" :pagination="{ pageSize: 15 }" />
         <n-modal v-model:show="showDetail" preset="card" style="width: min(980px, 92vw)" title="数据预览">
           <n-space style="flex-wrap: wrap">

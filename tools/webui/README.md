@@ -42,6 +42,51 @@ npm run build
 
 构建后 FastAPI 会自动服务 `frontend/dist`。
 
+## 多用户与隔离
+
+WebUI 默认关闭匿名访问，使用 SQLite 中的账户和会话：
+
+- 数据库：WEBUI_DB，默认 /data/webui/webui.db
+- 用户目录：WEBUI_USERS_ROOT，默认 /data/webui/users/<用户名>
+- 每个用户目录预建 models、runs、val、exports、data、.bp-uploads、.bp-defaults
+- 所有训练、验证、导出、蓝图、数据工具和文件下载 API 都只能访问当前用户目录
+- 模型页默认只打开该用户目录下的 yolov8.yaml，其他模型由用户上传
+
+管理员账户通过命令行管理：
+
+    .venv/bin/python tools/webui/manage_users.py add alice --role user
+    .venv/bin/python tools/webui/manage_users.py passwd alice
+    .venv/bin/python tools/webui/manage_users.py disable alice
+    .venv/bin/python tools/webui/manage_users.py list
+
+安全与资源防御：
+
+- 登录失败按 IP + 用户名限流；nginx 登录入口另有 6r/m 限速
+- 会话 Cookie 为 HttpOnly、SameSite=Lax，HTTPS 下为 Secure
+- 训练/验证和 GPU 数据任务有全局与每用户并发槽位；默认全局 1 个 GPU 任务
+- GPU 忙时拒绝启动真实训练/验证，可用 WEBUI_REQUIRE_GPU_IDLE=0 关闭
+- CPU 数据任务也限制全局/每用户并发，避免单用户占满服务器
+- 所有任务记录 owner，列表/详情/取消只能操作自己的任务
+- 登录、训练/验证启动、取消等写入 audit 表；管理员可查看
+- Host 限制、Origin 校验、安全响应头、上传大小限制；/docs 在生产模式关闭
+- 数据根、用户目录、数据库权限收紧到 0700/0600
+
+注意：这是应用层隔离。所有子进程仍以同一个系统用户运行；如果要防住
+代码执行级漏洞，需要进一步用独立系统用户、容器或 cgroup 做 OS 级隔离。
+
+服务环境变量示例：
+
+    WEBUI_DATA_ROOT=/data/webui
+    WEBUI_USERS_ROOT=/data/webui/users
+    WEBUI_DB=/data/webui/webui.db
+    WEBUI_ALLOWED_HOSTS=cli.xingrendoufu.online,localhost,127.0.0.1
+    WEBUI_COOKIE_SECURE=1
+    WEBUI_REQUIRE_GPU_IDLE=1
+    WEBUI_MAX_GPU_JOBS=1
+    WEBUI_MAX_USER_GPU_JOBS=1
+
+仅本机开发时可加 --no-auth 关闭登录；生产环境不要使用。
+
 ## API
 
 - `GET /api/overview`
@@ -57,4 +102,4 @@ npm run build
 - `GET /api/file?path=...`（data-tools 产物预览）
 - `GET /files?path=...`（run 内文件，限制在 --root 内）
 
-API 文档：`http://127.0.0.1:8780/docs`
+生产模式已关闭 /docs 和 OpenAPI。

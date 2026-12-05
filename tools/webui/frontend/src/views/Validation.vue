@@ -21,8 +21,12 @@ const root = ref<string | null>(null);
 
 async function loadConfig() {
   try {
-    const cfg = await getJSON<{ roots: string[] }>("/api/config");
+    const cfg = await getJSON<{ roots: string[]; root?: string }>("/api/config");
     roots.value = cfg.roots;
+    if (cfg.root && !form.value.out.trim()) {
+      const stamp = new Date().toISOString().slice(0, 19).replaceAll(/[-:T]/g, "").slice(0, 14);
+      form.value.out = cfg.root + "/val/ui-" + stamp;
+    }
   } catch {
     /* config is optional for run listing */
   }
@@ -448,7 +452,7 @@ onMounted(() => {
                   </n-grid-item>
                   <n-grid-item v-if="form.mode === 'custom'" :span="2">
                     <n-form-item label="验证集路径">
-                      <n-input v-model:value="form.valData" placeholder="/data/datasets/custom 或 .../data.yaml" />
+                      <n-input v-model:value="form.valData" placeholder="用户目录/data.yaml" />
                     </n-form-item>
                   </n-grid-item>
                   <n-grid-item>
@@ -458,7 +462,7 @@ onMounted(() => {
                   </n-grid-item>
                   <n-grid-item>
                     <n-form-item label="输出 out">
-                      <n-input v-model:value="form.out" placeholder="/data/val-comparisons/xxx" />
+                      <n-input v-model:value="form.out" placeholder="用户目录/val/xxx" />
                     </n-form-item>
                   </n-grid-item>
                   <n-grid-item>

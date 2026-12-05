@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import shutil
+import threading
 from pathlib import Path
 
 
@@ -18,6 +19,7 @@ val_server = _load_val_server()
 BLUEPRINT_PY = Path(__file__).resolve().parents[2] / "model-blueprint" / "blueprint.py"
 DEFAULT_DIR = ".bp-defaults"
 DEFAULT_MODEL = "yolov8.yaml"
+VAL_LOCK = threading.Lock()
 
 
 def configure(roots, python):
@@ -26,7 +28,6 @@ def configure(roots, python):
 
 
 def scan_runs(roots):
-    configure(roots, val_server.PYTHON)
     return val_server.scan_runs(roots)
 
 
@@ -35,12 +36,10 @@ def build_groups(runs):
 
 
 def load_results(out):
-    configure([Path(out).resolve().parent] if Path(out).is_absolute() else [], val_server.PYTHON)
     return val_server.load_results(Path(out))
 
 
 def latest_results(roots):
-    configure(roots, val_server.PYTHON)
     return val_server.latest_results(roots)
 
 
@@ -165,6 +164,8 @@ def scan_data(roots):
     for root in roots:
         for path in sorted(root.rglob("*.yaml")):
             if path.name.startswith(".") or "_prepared" in path.parts:
+                continue
+            if any(part.startswith(".") for part in path.relative_to(root).parts[:-1]):
                 continue
             if path.resolve() in seen:
                 continue

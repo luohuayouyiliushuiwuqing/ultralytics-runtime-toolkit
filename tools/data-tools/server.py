@@ -853,9 +853,15 @@ def _run_job(job, operation, args):
     finally:
         logger.removeHandler(handler)
         job["finished"] = time.time()
+        callback = job.get("on_finish")
+        if callable(callback):
+            try:
+                callback()
+            except Exception:
+                pass
 
 
-def _start_job(op_id, args):
+def _start_job(op_id, args, owner=None, on_finish=None):
     operation = OPERATIONS_BY_ID.get(op_id)
     if operation is None:
         raise ValueError(f"未知操作: {op_id}")
@@ -867,6 +873,8 @@ def _start_job(op_id, args):
         "created": time.time(),
         "log": [],
         "args": args,
+        "owner": owner,
+        "on_finish": on_finish,
     }
     with JOBS_LOCK:
         JOBS[job["id"]] = job

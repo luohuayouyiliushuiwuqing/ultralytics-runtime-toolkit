@@ -85,7 +85,7 @@ const form = ref({
   pretrainedSource: "",
   allowNcRemap: false,
   notes: "",
-  project: "/data/runs",
+  project: "",
   epochs: 100,
   imgsz: "640",
   batch: 16,
@@ -105,6 +105,15 @@ function parseImgsz(value: string): number | number[] {
   if (text.includes(",")) return text.split(",").map((item) => Number(item.trim())).filter(Number.isFinite);
   const number = Number(text);
   return Number.isFinite(number) ? number : 640;
+}
+
+async function loadConfig() {
+  try {
+    const cfg = await getJSON<{ root?: string }>("/api/config");
+    if (cfg.root && !form.value.project.trim()) form.value.project = cfg.root + "/runs";
+  } catch {
+    /* auth/config errors are surfaced elsewhere */
+  }
 }
 
 function trainPayload() {
@@ -262,6 +271,7 @@ function jobStatusType(status: string): "success" | "error" | "warning" | "info"
 }
 
 onMounted(() => {
+  loadConfig();
   loadRuns();
   adoptLatestJob();
 });
@@ -334,7 +344,7 @@ onUnmounted(stopPolling);
                   </n-grid-item>
                   <n-grid-item>
                     <n-form-item label="project（run 根目录）">
-                      <n-input v-model:value="form.project" placeholder="/data/runs" />
+                      <n-input v-model:value="form.project" placeholder="用户目录/runs" />
                     </n-form-item>
                   </n-grid-item>
                   <n-grid-item>

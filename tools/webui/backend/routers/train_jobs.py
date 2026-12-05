@@ -17,11 +17,12 @@ from datetime import datetime
 from pathlib import Path
 
 import yaml
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from .. import scanner
 from ..config import Settings
-from ..deps import get_settings
+from ..deps import get_current_user, get_security, get_settings
+from ..security import Security, User, inside
 
 router = APIRouter(tags=["train-jobs"])
 
@@ -109,7 +110,7 @@ def parse_imgsz(value):
     return int(text)
 
 
-def build_config(payload: dict, settings: Settings) -> dict:
+def build_config(payload: dict, settings: Settings, user: User) -> dict:
     """Validate the web payload and return a train/v1 config dict."""
     conf: dict = {}
 
@@ -132,6 +133,8 @@ def build_config(payload: dict, settings: Settings) -> dict:
             raise ValueError(f"{key} 必须是绝对路径: {value}")
         if not path.is_file():
             raise ValueError(f"{key} 文件不存在: {path}")
+        if not inside(path, [user.root]):
+            raise ValueError(f"{key} 不在当前用户目录内: {path}")
         conf[key] = str(path)
 
     pretrained = str(payload.get("pretrained") or "").strip()
@@ -141,6 +144,8 @@ def build_config(payload: dict, settings: Settings) -> dict:
             raise ValueError("pretrained 必须是绝对路径")
         if not path.is_file():
             raise ValueError(f"pretrained 不存在: {path}")
+        if not inside(path, [user.root]):
+            raise ValueError(f"pretrained 不在当前用户目录内: {path}")
         source = str(payload.get("pretrained_source") or "").strip()
         if not source:
             raise ValueError("填写 pretrained 时必须提供 pretrained_source（来源/是否改过/是否再训练）")
@@ -168,8 +173,8 @@ def build_config(payload: dict, settings: Settings) -> dict:
     project = Path(project_value).expanduser()
     if not project.is_absolute():
         raise ValueError("train.project 必须是绝对路径")
-    if not scanner.val_server.inside(project, settings.roots):
-        raise ValueError(f"train.project 不在 --root 允许范围内: {project}")
+    if not inside(project, [user.root]):
+        raise ValueError(f"train.project 不在当前用户目录内: {project}")
 
     clean: dict = {}
     imgsz_raw = train.get("imgsz", 640)
@@ -267,12 +272,22 @@ def _run_job(job, config_path: Path, run_dir: Path, python: str):
         stop.set()
         tail.join(timeout=3)
         job.pop("process", None)
+        callback = job.get("on_finish")
+        if callable(callback):
+            try:
+                callback()
+            except Exception:
+                pass
 
 
 @router.post("/api/train/preflight")
-def train_preflight(payload: dict, settings: Settings = Depends(get_settings)):
+def train_preflight(
+    payload: dict,
+    settings: Settings = Depends(get_settings),
+    user: User = Depends(get_current_user),
+):
     try:
-        conf = build_config(payload, settings)
+        conf = build_config(payload, settings, user)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -302,9 +317,15 @@ def train_preflight(payload: dict, settings: Settings = Depends(get_settings)):
 
 
 @router.post("/api/train/jobs")
-def train_start(payload: dict, settings: Settings = Depends(get_settings)):
+def train_start(
+    payload: dict,
+    request: Request,
+    settings: Settings = Depends(get_settings),
+    security: Security = Depends(get_security),
+    user: User = Depends(get_current_user),
+):
     try:
-        conf = build_config(payload, settings)
+        conf = build_config(payload, settings, user)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -314,7 +335,20 @@ def train_start(payload: dict, settings: Settings = Depends(get_settings)):
     if any((run_dir / p).exists() for p in ("results.csv", "args.yaml", "weights")):
         raise HTTPException(status_code=409, detail=f"run 目录已存在训练产物，拒绝覆盖: {run_dir}")
 
-    config_path = write_config(conf, project / "_ui" / "jobs" / f"{job_id}.yaml")
+    if security.disk_free_gib() < settings.min_disk_free_gib:
+        raise HTTPException(status_code=507, detail="磁盘剩余空间不足，已拒绝启动任务")
+    slot = security.acquire_slot(user.username, "gpu")
+    if slot is None:
+        raise HTTPException(status_code=429, detail="GPU 任务队列已满，请稍后再试")
+    device = str((conf.get("train") or {}).get("device", "0")).lower()
+    if settings.require_gpu_idle and device not in {"cpu", "mps"} and security.gpu_compute_apps():
+        security.release_slot(slot)
+        raise HTTPException(status_code=429, detail="GPU 正在被其他任务占用，请稍后再试")
+    try:
+        config_path = write_config(conf, project / "_ui" / "jobs" / f"{job_id}.yaml")
+    except Exception:
+        security.release_slot(slot)
+        raise
     job = {
         "id": job_id,
         "status": "queued",
@@ -324,6 +358,8 @@ def train_start(payload: dict, settings: Settings = Depends(get_settings)):
         "config": str(config_path),
         "run_dir": str(run_dir),
         "log": [],
+        "owner": user.username,
+        "on_finish": lambda: security.release_slot(slot),
     }
     with JOBS_LOCK:
         JOBS[job_id] = job
@@ -334,30 +370,36 @@ def train_start(payload: dict, settings: Settings = Depends(get_settings)):
         target=_run_job, args=(job, config_path, run_dir, settings.python), daemon=True
     )
     thread.start()
+    security.audit(user.username, "train.start", job_id, request.client.host if request.client else "")
     return public_job(job)
 
 
 @router.get("/api/train/jobs")
-def train_jobs():
+def train_jobs(user: User = Depends(get_current_user)):
     with JOBS_LOCK:
-        jobs = [public_job(job, include_log=False) for job in JOBS.values()]
+        jobs = [public_job(job, include_log=False) for job in JOBS.values() if job.get("owner") == user.username]
     return {"jobs": sorted(jobs, key=lambda item: item.get("created") or "", reverse=True)}
 
 
 @router.get("/api/train/jobs/{job_id}")
-def train_job(job_id: str):
+def train_job(job_id: str, user: User = Depends(get_current_user)):
     with JOBS_LOCK:
         job = JOBS.get(job_id)
-    if job is None:
+    if job is None or job.get("owner") != user.username:
         raise HTTPException(status_code=404, detail="job 不存在")
     return public_job(job)
 
 
 @router.post("/api/train/jobs/{job_id}/cancel")
-def train_cancel(job_id: str):
+def train_cancel(
+    job_id: str,
+    request: Request,
+    security: Security = Depends(get_security),
+    user: User = Depends(get_current_user),
+):
     with JOBS_LOCK:
         job = JOBS.get(job_id)
-    if job is None:
+    if job is None or job.get("owner") != user.username:
         raise HTTPException(status_code=404, detail="job 不存在")
     proc = job.get("process")
     if proc and proc.poll() is None:
@@ -368,4 +410,5 @@ def train_cancel(job_id: str):
         except (ProcessLookupError, PermissionError, OSError):
             proc.terminate()
         append_log(job, "cancel requested")
+    security.audit(user.username, "train.cancel", job_id, request.client.host if request.client else "")
     return public_job(job)
