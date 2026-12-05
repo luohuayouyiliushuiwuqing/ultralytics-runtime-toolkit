@@ -30,6 +30,10 @@
 和 probes/<stage>/<probe_id>/。每个探针目录保留命令、日志、results.csv 以及
 GPU/host 采样 CSV。
 
+探针实际使用的数据配置是 run_dir/probe_data.yaml：path 已归一化为绝对路径，
+避免 Ultralytics 按当前工作目录解析相对 path。原始 data.yaml 仍记录在
+run_manifest.json 的 dataset 指纹中。
+
 ## 1. 设计原则
 
 - **真实短轮训练优先**：不依赖 AutoBatch 或纯合成前向；最终判定必须来自真实训练探针。

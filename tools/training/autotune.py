@@ -1112,6 +1112,18 @@ def _plan_payload(conf, run_dir, preflight_info):
     }
 
 
+def prepare_probe_data(conf, run_dir, dataset_info):
+    """Write a probe data.yaml with an absolute dataset root for Ultralytics."""
+    source = Path(conf["trainer"]["data"])
+    payload = train_lib.load_yaml(source) or {}
+    if not isinstance(payload, dict):
+        raise ValueError(f"data config must be a YAML mapping: {source}")
+    payload["path"] = str(dataset_info["root"])
+    target = Path(run_dir) / "probe_data.yaml"
+    train_lib.save_yaml(target, payload)
+    return target
+
+
 def cmd_plan(args):
     conf, config_path = load_config(args.conf)
     validate_config(conf)
@@ -1177,6 +1189,10 @@ def cmd_run(args):
         }
         train_lib.write_json(run_dir / "run_manifest.json", manifest)
         train_lib.write_json(run_dir / "state.json", state)
+        probe_data = prepare_probe_data(conf, run_dir, info["dataset"])
+        manifest["probe_data"] = str(probe_data)
+        train_lib.write_json(run_dir / "run_manifest.json", manifest)
+        conf["trainer"]["data"] = str(probe_data)
         probes = []
 
         worker_seed = int(conf["search"]["workers"]["candidates"][0])
